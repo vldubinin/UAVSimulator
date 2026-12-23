@@ -76,6 +76,13 @@ void AYoloMarkerDatasetActor::GenerateDataset()
 	if (!World)
 		return;
 
+	// Поза Play актор не тікає: прохід не почався б, але налаштування тайлів на карті вже були б змінені.
+	if (!World->IsGameWorld())
+	{
+		UE_LOG(LogUAV, Warning, TEXT("YoloMarkerDataset: генерація працює лише під час Play"));
+		return;
+	}
+
 	Georeference = ACesiumGeoreference::GetDefaultGeoreference(this);
 	if (!Georeference)
 	{
@@ -143,7 +150,6 @@ void AYoloMarkerDatasetActor::GenerateDataset()
 	AttemptedShotCount = 0;
 	ManifestFrames.Reset();
 	ValEveryN = FMath::Max(2, FMath::RoundToInt(1.0f / FMath::Clamp(ValSplit, 0.02f, 0.9f)));
-	Rng.Initialize(1337);
 
 	GroundResolveAttempts.Init(0, Objects.Num());
 	GroundResolveCursor = 0;
@@ -607,10 +613,19 @@ void AYoloMarkerDatasetActor::PlaceCameraForShot(const FCustomSurroundingObject&
 
 	FRotator LookRot = (TargetCm - CamPos).GetSafeNormal().Rotation();
 
+	// Метод викликається щотіку, доки вантажаться тайли, тож потік випадкових чисел
+	// створюється заново з (зерно, номер пострілу): поза стабільна протягом пострілу і
+	// відтворювана між прогонами. Крен має окремий потік, щоб не зсувати курс/тангаж.
 	if (AimJitterDeg > KINDA_SMALL_NUMBER)
 	{
-		LookRot.Yaw   += Rng.FRandRange(-AimJitterDeg, AimJitterDeg);
-		LookRot.Pitch += Rng.FRandRange(-AimJitterDeg, AimJitterDeg);
+		const FRandomStream AimRng(static_cast<int32>(HashCombine(GetTypeHash(RandomSeed), GetTypeHash(ShotCursor))));
+		LookRot.Yaw   += AimRng.FRandRange(-AimJitterDeg, AimJitterDeg);
+		LookRot.Pitch += AimRng.FRandRange(-AimJitterDeg, AimJitterDeg);
+	}
+	if (bRandomizeCameraRoll && MaxCameraRollDeg > KINDA_SMALL_NUMBER)
+	{
+		const FRandomStream RollRng(static_cast<int32>(HashCombine(GetTypeHash(RandomSeed ^ 0x5F3759DF), GetTypeHash(ShotCursor))));
+		LookRot.Roll = RollRng.FRandRange(-MaxCameraRollDeg, MaxCameraRollDeg);
 	}
 
 	CaptureComp->SetWorldLocationAndRotation(CamPos, LookRot);
@@ -1110,6 +1125,10 @@ void AYoloMarkerDatasetActor::WriteManifest() const
 	Root->SetNumberField(TEXT("attempted_shots"),  AttemptedShotCount);
 	Root->SetNumberField(TEXT("planned_shots"),    Shots.Num());
 	Root->SetNumberField(TEXT("marker_count"),     Objects.Num());
+	Root->SetNumberField(TEXT("random_seed"),      RandomSeed);
+	Root->SetNumberField(TEXT("aim_jitter_deg"),   AimJitterDeg);
+	Root->SetBoolField(TEXT("camera_roll_enabled"), bRandomizeCameraRoll);
+	Root->SetNumberField(TEXT("max_camera_roll_deg"), bRandomizeCameraRoll ? MaxCameraRollDeg : 0.0f);
 
 	TArray<TSharedPtr<FJsonValue>> ClassesJson;
 	for (int32 i = 0; i < ClassNames.Num(); ++i)

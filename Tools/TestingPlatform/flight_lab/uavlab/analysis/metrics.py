@@ -237,6 +237,36 @@ def saturation(t: np.ndarray, x: Optional[np.ndarray], lo: float, hi: float, tol
     return {"fraction": _r(mask.sum() / ok.sum()), "longest_run_s": _r(longest, 2), "runs": len(runs)}
 
 
+def position_estimate_metrics(steps: pd.DataFrame, truth: pd.DataFrame) -> Optional[dict]:
+    """Власна оцінка положення алгоритму (ctx.log "est_lat"/"est_lon"/"est_alt_m", сирі фікси — "raw_*")
+    проти ground truth на той самий момент часу симуляції."""
+    if steps.empty or "sim_time" not in steps.columns:
+        return None
+    ref = [_col(truth, c) for c in ("geo.latitude", "geo.longitude", "geo.altitude_m")]
+    if any(r is None for r in ref):
+        return None
+    # bus_time, а не sim_time: truth знято після фізики попереднього кадру, і саме цей стан бачать сенсори
+    # пакета. Інакше порівняння зсунуте на кадр (≈ V · fixed_step_s метрів).
+    clock = "bus_time" if "bus_time" in truth.columns else "sim_time"
+    ts, tt = steps["sim_time"].to_numpy(dtype=float), truth[clock].to_numpy(dtype=float)
+    out: dict[str, Any] = {}
+    for prefix, name in (("est", "filtered"), ("raw", "raw")):
+        est = [_col(steps, f"log.{prefix}_{c}") for c in ("lat", "lon", "alt_m")]
+        if any(e is None for e in est):
+            continue
+        ok = np.isfinite(est[0]) & np.isfinite(est[1]) & np.isfinite(est[2])
+        lat, lon, alt = (np.interp(ts[ok], tt, r) for r in ref)
+        horizontal = np.hypot((est[1][ok] - lon) * np.cos(np.radians(lat)) * DEG_M, (est[0][ok] - lat) * DEG_M)
+        vertical = np.abs(est[2][ok] - alt)
+        out[name] = {"count": int(ok.sum()), "fix_fraction": _r(ok.mean())}
+        for key, e in (("horizontal_m", horizontal), ("vertical_m", vertical), ("total_m", np.hypot(horizontal, vertical))):
+            out[name][key] = {"rms": _r(np.sqrt(np.mean(e ** 2))), "median": _r(np.median(e)),
+                              "p95": _r(np.percentile(e, 95)), "max": _r(e.max())}
+        gaps = np.diff(np.concatenate([[ts[0]], ts[ok], [ts[-1]]]))
+        out[name]["longest_gap_s"] = _r(gaps.max(), 2)
+    return out or None
+
+
 # ── головна функція ───────────────────────────────────────────────────────────
 
 def compute_metrics(session: dict) -> dict:
@@ -380,6 +410,10 @@ def compute_metrics(session: dict) -> dict:
                                                     "top_values": {k: int(v) for k, v in vc.head(8).items()}}
         if logs:
             m["controller_logs"] = logs
+
+        position = position_estimate_metrics(steps, truth)
+        if position:
+            m["position_estimate"] = position
 
     # ── зв'язок / таймінг з боку Unreal ──────────────────────────────────
     link: dict[str, Any] = {}

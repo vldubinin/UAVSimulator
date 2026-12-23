@@ -31,13 +31,13 @@ class SensorBusClient:
         self._poller = zmq.Poller()
         self._poller.register(self._sock, zmq.POLLIN)
 
-    def receive_all(self, timeout_ms: int) -> list[tuple[dict, dict[str, bytes]]]:
+    def receive_all(self, timeout_ms: int, limit: Optional[int] = None) -> list[tuple[dict, dict[str, bytes]]]:
         """Чекає до timeout_ms на перше повідомлення, потім вичитує все, що накопичилось.
-        Повертає список (envelope, {topic: payload}) у порядку надходження."""
+        limit — не більше стількох повідомлень. Повертає список (envelope, {topic: payload}) у порядку надходження."""
         out: list[tuple[dict, dict[str, bytes]]] = []
         if not self._poller.poll(timeout_ms):
             return out
-        while True:
+        while limit is None or len(out) < limit:
             try:
                 parts = self._sock.recv_multipart(zmq.NOBLOCK)
             except zmq.Again:
@@ -64,27 +64,35 @@ class SensorBusClient:
         self._sock.close(0)
 
 
-def build_attitude_command(cmd: Command) -> dict:
+def build_attitude_command(cmd: Command, obs_time: Optional[float] = None) -> dict:
     """SET_ATTITUDE_TARGET — UAttitudeControlComponent чекає кути в РАДІАНАХ (див. uav_fly_test.py)."""
-    return {
+    msg = {
         "command_type": "SET_ATTITUDE_TARGET",
         "roll": math.radians(cmd.roll_deg),
         "pitch": math.radians(cmd.pitch_deg),
         "yaw_rate": math.radians(cmd.yaw_rate_deg_s),
         "thrust": float(min(1.0, max(0.0, cmd.thrust))),
     }
+    if obs_time is not None:
+        msg["obs_time"] = obs_time  # покроковий режим: від цього часу Unreal відлічує затримку
+    return msg
 
 
 class CommandClient:
-    def __init__(self, ctx: zmq.Context, endpoint: str) -> None:
+    def __init__(self, ctx: zmq.Context, endpoint: str, lockstep: bool = False) -> None:
         self._sock = ctx.socket(zmq.PUSH)
-        self._sock.setsockopt(zmq.SNDHWM, 1)
+        # Звичайний режим: у черзі не більше однієї команди, застаріла губиться. Покроковий: губити не можна.
+        self._sock.setsockopt(zmq.SNDHWM, 100 if lockstep else 1)
         self._sock.setsockopt(zmq.LINGER, 0)
         self._sock.connect(endpoint)
 
-    def send(self, cmd: Command) -> bool:
+    def step_done(self, seq: int) -> None:
+        """Покроковий режим: пакет seq оброблено, симуляція може рухатись далі."""
+        self._sock.send_string(json.dumps({"command_type": "STEP_DONE", "seq": seq}))
+
+    def send(self, cmd: Command, obs_time: Optional[float] = None) -> bool:
         try:
-            self._sock.send_string(json.dumps(build_attitude_command(cmd)), zmq.NOBLOCK)
+            self._sock.send_string(json.dumps(build_attitude_command(cmd, obs_time)), zmq.NOBLOCK)
             return True
         except zmq.Again:
             return False  # Unreal ще не прив'язав PULL (автопілот не активовано) — команда втрачена

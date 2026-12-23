@@ -2,6 +2,7 @@
 uavlab improve — замкнений цикл «тест → аналіз → правка LLM → повторний тест» (варіант A, Claude API).
 
     uavlab improve my_algo.py -c test.yaml [--max-iterations 5] [--max-cost 5] [--approve] [--allow params,code,autopilot_pid]
+    uavlab improve my_algo.py -c test.yaml --method optuna|hybrid          # improve.tuner.space у конфігу
     uavlab improve --resume improve/<run_id> [--max-iterations N] [--max-cost USD]   # продовжити перерваний
     uavlab apply improve/<run_id>          # перенести найкращу версію в оригінальні файли
 
@@ -11,6 +12,8 @@ uavlab improve — замкнений цикл «тест → аналіз → �
   Далі, поки не пройдено / не вичерпано ітерації або бюджет:
     нова версія = копія НАЙКРАЩОЇ -> агент вносить правки -> (--approve: підтвердження) -> тест -> аналіз
     -> оцінка; краща — стає найкращою, інакше відкидається (агент бачить це в історії).
+  improve.method: optuna — замість агента коефіцієнти підбирає TPE (tuner.py); hybrid — спершу підбір, і лише
+  якщо він вичерпав бюджет чи перестав покращувати — агент; після прийнятої правки коду — короткий підбір.
   Наприкінці — валідація найкращої версії на improve.validation_configs і звіт improve_report.html.
 Кожен тест — окремий процес `uavlab run` (чисті імпорти модулів алгоритму, ізоляція падінь).
 Стан зберігається після кожного кроку (state.json) — перерваний прогін (Ctrl+C, падіння Unreal, помилка
@@ -31,6 +34,7 @@ from typing import Optional
 import yaml
 
 from ..config import load_config
+from . import tuner
 from .acceptance import evaluate, generate_criteria, is_better
 from .agent import ChangeAgent, usage_cost
 from .report import render_improve_report
@@ -205,6 +209,17 @@ class ImproveRun:
         self.phase: str = state.get("phase", "loop")
         self.stop_reason: Optional[str] = state.get("stop_reason")
         self.validation: list[dict] = state.get("validation", [])
+        self.method = str(self.icfg.get("method") or "llm")
+        if self.method not in ("llm", "optuna", "hybrid"):
+            raise SystemExit(f"[uavlab improve] improve.method: '{self.method}' (llm | optuna | hybrid)")
+        self.tcfg = dict(self.icfg.get("tuner") or {})
+        if self.method != "llm":
+            tuner.check_space(self.tcfg.get("space") or {})
+            if not self.icfg.get("validation_configs"):
+                _log("УВАГА: improve.validation_configs порожній — коефіцієнти можуть бути підігнані під один сценарій.")
+        # Етап підбору: {"id", "budget", "base": версія, від якої він почався, "center": звуження діапазонів}
+        self.stage: Optional[dict] = state.get("tuner_stage")
+        self.stages_done: list[dict] = state.get("tuner_stages_done", [])
         self.state = state
         self.resumed = False
         self._agent: Optional[ChangeAgent] = None
@@ -258,6 +273,7 @@ class ImproveRun:
             "best": self.best_index, "last": self.last_index, "iterations_done": self.iterations_done,
             "history": self.history, "criteria": self.criteria, "criteria_notes": self.criteria_notes,
             "budget_items": self.budget.items, "phase": self.phase, "stop_reason": self.stop_reason,
+            "tuner_stage": self.stage, "tuner_stages_done": self.stages_done,
             "validation": self.validation, "updated": time.strftime("%Y-%m-%d %H:%M:%S"),
         })
         tmp = self.run_dir / "state.json.tmp"
@@ -289,8 +305,10 @@ class ImproveRun:
         self.save()
 
     def _score(self, v: Version) -> None:
-        metrics, v.report = _analyze(v.session_dir, self.analysis_cfg,
-                                     bool(self.icfg.get("analyze_each_iteration", True)), self.budget)
+        # Підбору коефіцієнтів пояснення ВММ не потрібні: перед агентом найкращу версію буде проаналізовано.
+        use_llm = bool(self.icfg.get("analyze_each_iteration", True)) and self.method == "llm" or (
+            self.method == "hybrid" and v.change.get("source") == "llm" and bool(self.icfg.get("analyze_each_iteration", True)))
+        metrics, v.report = _analyze(v.session_dir, self.analysis_cfg, use_llm, self.budget)
         sync = metrics.get("time_sync") or {}
         if sync.get("valid") is False:
             # Секунди тесту не були секундами фізики — часові критерії й порівняння версій некоректні.
@@ -330,7 +348,7 @@ class ImproveRun:
             v.kept = ok
         else:
             self.history.append({
-                "version": f"v{v.index}", "base": f"v{v.parent}",
+                "version": f"v{v.index}", "base": f"v{v.parent}", "source": v.change.get("source", "llm"),
                 "result": "kept (new best)" if v.kept else ("failed to run" if not ok else "reverted (not better)"),
                 "summary": v.change.get("summary"), "hypothesis": v.change.get("hypothesis"),
                 "params": v.change.get("params"), "autopilot_pid": v.change.get("autopilot_pid"),
@@ -374,7 +392,8 @@ class ImproveRun:
             v0.status = "proposed"  # базова версія не потребує агента — просто тест
         for v in list(self.ws.versions):
             if v.status in ("proposed", "approved", "tested"):
-                if v.status != "tested" and self.icfg.get("approve") and v.index > 0 and v.status != "approved":
+                if v.status != "tested" and self.icfg.get("approve") and v.index > 0 \
+                        and v.change.get("source") != "optuna" and v.status != "approved":
                     if not _confirm(v):
                         v.status, v.kept = "rejected", False
                         self.history.append({"version": f"v{v.index}", "result": "rejected by user",
@@ -387,12 +406,72 @@ class ImproveRun:
                 if self.resumed:
                     _log(f"Відновлення: доводжу v{v.index} (стан: {v.status})")
                 self._finish_version(v)
+                if v.change.get("source") == "llm":
+                    self._retune_after(v)
+
+    @property
+    def flights(self) -> int:
+        return sum(v.status == "scored" for v in self.ws.versions)
+
+    def _start_stage(self, budget: int, center: Optional[dict]) -> None:
+        if budget > 0:
+            self.stage = {"id": len(self.stages_done), "budget": budget, "base": self.best_index, "center": center}
+            self.save()
+
+    def _stage_versions(self) -> list[Version]:
+        return [v for v in self.ws.versions if (v.change.get("tuner") or {}).get("stage") == self.stage["id"]
+                and v.status == "scored"]
+
+    def _tune(self) -> None:
+        """Одна спроба поточного етапу підбору або завершення етапу."""
+        space, trials = self.tcfg["space"], self._stage_versions()
+        kept = [i for i, v in enumerate(trials) if v.kept]
+        since_best = len(trials) - (kept[-1] + 1 if kept else 0)
+        why = ("budget" if len(trials) >= self.stage["budget"] else
+               "no_improvement" if since_best >= int(self.tcfg.get("patience", 6)) else None)
+        if why:
+            self.stages_done.append({**self.stage, "trials": len(trials), "stopped_by": why, "best_after": self.best_index})
+            _log(f"Підбір коефіцієнтів №{self.stage['id'] + 1} завершено ({why}): {len(trials)} прогонів, найкраща v{self.best_index}")
+            self.stage = None
+            self.save()
+            return
+
+        base = self.version(self.stage["base"])
+        seen = [(tuner.current(base.config, space), tuner.loss_of(base.evaluation))] \
+            + [(v.change["tuner"]["x"], tuner.loss_of(v.evaluation)) for v in trials]
+        x = tuner.suggest(space, seen, seed=int(self.tcfg.get("seed", 1)) * 100 + self.stage["id"],
+                          startup=min(int(self.tcfg.get("startup", 4)), self.stage["budget"]), center=self.stage["center"])
+        v = self.ws.branch(self.best)
+        v.config = tuner.apply(v.config, x)
+        v.save_config()
+        v.change = {"source": "optuna", "tuner": {"stage": self.stage["id"], "x": x},
+                    "summary": f"Підбір коефіцієнтів, спроба {len(trials) + 1}/{self.stage['budget']}",
+                    "params": {k: val for k, val in x.items() if k.startswith("controller_params.")},
+                    "autopilot_pid": {k: val for k, val in x.items() if k.startswith("autopilot_pid.")}}
+        v.save_change()
+        v.status = "approved"
+        self.save()
+        _log(f"{v.change['summary']}: " + ", ".join(f"{k.split('.', 1)[1]}={val:.4g}" if isinstance(val, float)
+                                                      else f"{k.split('.', 1)[1]}={val}" for k, val in x.items()))
+        self._finish_version(v)
 
     def _iteration(self) -> bool:
         """Одна ітерація. False — цикл треба зупинити (stop_reason виставлено)."""
         best = self.best
         if best.evaluation["all_passed"]:
             self.stop_reason = "all_criteria_passed"
+            return False
+        limit = self.icfg.get("max_flights")
+        if limit and self.flights >= int(limit):
+            self.stop_reason = "max_flights"
+            return False
+        if self.method != "llm" and self.stage is None and not self.stages_done:
+            self._start_stage(int(self.tcfg.get("budget", 12)), None)
+        if self.stage is not None:
+            self._tune()
+            return True
+        if self.method == "optuna":
+            self.stop_reason = "tuner_finished"
             return False
         if self.iterations_done >= int(self.icfg.get("max_iterations", 5)):
             self.stop_reason = "max_iterations"
@@ -401,6 +480,8 @@ class ImproveRun:
             self.stop_reason = "budget_exhausted"
             return False
 
+        if best.report is None and self.icfg.get("analyze_each_iteration", True) and self.method == "hybrid":
+            _, best.report = _analyze(best.session_dir, self.analysis_cfg, True, self.budget)
         v = self.ws.branch(best)
         self.iterations_done += 1
         self.save()  # v зі статусом created: якщо агента переривуть — версію буде прибрано при --resume
@@ -418,6 +499,7 @@ class ImproveRun:
             spent = sum(usage_cost(u) for u in self.agent.usages[n_usage:])
             if spent:
                 self.budget.add(f"agent v{v.index}", spent)
+        v.change["source"] = "llm"
         v.save_change()
         _log(f"  {v.change.get('summary', '')}")
 
@@ -443,7 +525,14 @@ class ImproveRun:
             v.status = "approved"
             self.save()
         self._finish_version(v)
+        self._retune_after(v)
         return True
+
+    def _retune_after(self, v: Version) -> None:
+        """Прийнята правка коду змінює найкращі коефіцієнти — короткий підбір навколо поточних."""
+        if self.method == "hybrid" and v.kept and v.change.get("diff") and not v.evaluation["all_passed"]:
+            self._start_stage(int(self.tcfg.get("retune_budget", 4)),
+                              tuner.current(v.config, self.tcfg["space"]))
 
     def _validate(self) -> None:
         best = self.best
@@ -452,8 +541,10 @@ class ImproveRun:
             if str(vc) in done:
                 continue  # уже провалідовано до переривання
             vcfg = load_config(vc)
-            vcfg["controller_params"] = best.config.get("controller_params", {})
-            vcfg["autopilot_pid"] = best.config.get("autopilot_pid", {})
+            # Лише зміни відносно базової версії: маршрут та інші умови нового сценарію мають лишитись його власними.
+            v0 = self.version(0)
+            for key in ("controller_params", "autopilot_pid"):
+                vcfg[key] = tuner.transfer(best.config.get(key) or {}, v0.config.get(key) or {}, vcfg.get(key) or {})
             vcfg.setdefault("record", {})["extra_sources"] = []
             vdir = self.run_dir / "validation" / Path(vc).stem
             vdir.mkdir(parents=True, exist_ok=True)
@@ -478,7 +569,8 @@ class ImproveRun:
     def _write_report(self) -> Path:
         best, v0 = self.best, self.version(0)
         result = {
-            "run_dir": str(self.run_dir), "stop_reason": self.stop_reason, "best_version": f"v{best.index}",
+            "run_dir": str(self.run_dir), "method": self.method, "flights": self.flights,
+            "tuner_stages": self.stages_done, "stop_reason": self.stop_reason, "best_version": f"v{best.index}",
             "baseline": v0.evaluation, "best": best.evaluation, "criteria": self.criteria,
             "criteria_notes": self.criteria_notes, "history": self.history, "validation": self.validation,
             "best_controller_params": best.config.get("controller_params"),

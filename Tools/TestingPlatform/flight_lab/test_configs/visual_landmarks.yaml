@@ -1,0 +1,38 @@
+# Візуальна навігація за орієнтирами (visual_autopilote). У меню Unreal увімкніть сенсори camera та
+# custom_objects або cesium_objects. Маршрут — із visual_autopilote/uav_fly_test.py.
+name: "Маршрут за орієнтирами (visual_autopilote)"
+objective: "Пройти всі точки маршруту, визначаючи положення лише за зображенням камери та відомими орієнтирами."
+start: auto
+mode: AutoTrack
+use_truth: false
+
+simulation:
+  fixed_step_s: 0.02
+  lockstep: {enabled: true, latency_s: 0.1}
+wait_for_tiles: {enabled: true}
+
+controller_params:
+  weights: null            # null — visual_autopilote/full-set-best.pt
+  camera_hfov_deg: 90
+  waypoint_radius_m: 100
+  waypoints:
+    - [50.0463231, 36.2817064, 100.0]
+    - [50.04395295027201, 36.288967727181, 90.0]
+    - [50.0455224, 36.2907573, 90.0]
+    - [50.0467817, 36.2897081, 90.0]
+    - [50.0492247, 36.2901183, 100.0]
+    - [50.05061075454689, 36.29631391551742, 70.0]
+
+stop:
+  time_limit_s: 300
+  on_crash: true
+  progress_key: waypoints_reached
+  no_progress_s: 90
+
+record:
+  extra_sources:
+    - ../../custom_objects_dataset/visual_autopilote/autopilote.py
+    - ../../custom_objects_dataset/visual_autopilote/landmark_pnp.py
+    - ../../custom_objects_dataset/visual_autopilote/common.py
+
+analysis: {enabled: false}

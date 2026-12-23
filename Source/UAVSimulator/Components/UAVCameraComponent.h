@@ -63,6 +63,13 @@ public:
 	 */
 	bool GetMaskFrame(TArray<uint8>& OutPayload, double& OutTimestamp) const;
 
+	/**
+	 * true — частота кадрів відлічується за часом симуляції, а кодування виконується в ігровому
+	 * потоці: кадр потрапляє в шину того самого такту. false (за замовчуванням) — фонове
+	 * кодування з частотою за годинником ПК, кадр запізнюється на змінну кількість тактів.
+	 */
+	void SetSimTimeCapture(bool bEnable);
+
 	virtual void OnRegister() override;
 	virtual void OnUnregister() override;
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
@@ -103,6 +110,17 @@ public:
 
 private:
 	void UploadToTexture();
+	/** Час для обмеження MaxEncodeFPS: світовий або годинник ПК (див. SetSimTimeCapture). */
+	double GetEncodeClock() const;
+	/** Кодує BGRA-кадр у JPEG в ігровому потоці. */
+	bool EncodeJpegNow(const uint8* BGRA, TArray<uint8>& Out);
+
+	bool   bSimTimeCapture = false;
+	/** Час кадру, що лежить у RenderTarget: його відрендерено наприкінці ПОПЕРЕДНЬОГО такту. */
+	double RenderedFrameTime = 0.0;
+	double PreviousTickTime  = 0.0;
+	TSharedPtr<class IImageWrapper> SyncWrapper;
+
 	void CaptureMask();
 	void RGBEncoderLoop();
 	void MaskEncoderLoop();

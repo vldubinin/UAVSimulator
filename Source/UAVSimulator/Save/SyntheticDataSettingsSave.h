@@ -26,6 +26,12 @@ public:
 	FString MarkerDatasetBasePath;
 
 	UPROPERTY(BlueprintReadWrite)
+	bool bMarkerRandomizeCameraRoll = false;
+
+	UPROPERTY(BlueprintReadWrite)
+	float MarkerMaxCameraRollDeg = 45.0f;
+
+	UPROPERTY(BlueprintReadWrite)
 	bool bEnableSensorSegmentationMask = false;
 
 	UPROPERTY(BlueprintReadWrite)

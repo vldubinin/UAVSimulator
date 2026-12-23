@@ -96,6 +96,50 @@ def _report_time_mode(resp: dict, sim_cfg: dict) -> None:
              f"Зменшіть simulation.fixed_step_s до <= {cap:.4f}.")
 
 
+def _start_fields(cfg: dict) -> dict:
+    """Поля команди START із конфігу (START лишається сумісним зі старими збірками: нове — лише коли задано)."""
+    fields: dict = {"mode": cfg.get("mode")}
+    if cfg.get("scenario_slot"):
+        fields["scenario_slot"] = cfg["scenario_slot"]
+    if cfg.get("autopilot_pid"):
+        fields["pid_overrides"] = cfg["autopilot_pid"]  # застосовуються до побудови маніфесту
+    if (cfg.get("simulation") or {}).get("fixed_step_s"):
+        fields["fixed_step_s"] = float(cfg["simulation"]["fixed_step_s"])
+    lock = (cfg.get("simulation") or {}).get("lockstep") or {}
+    if lock.get("enabled"):
+        fields["lockstep"] = {"latency_s": float(lock.get("latency_s", 0.0)), "timeout_s": float(lock.get("timeout_s", 120.0))}
+    air = cfg.get("aircraft") or {}
+    for key, name in (("tracker", "tracker_class"), ("target", "target_class"),
+                      ("target_spawn_offset_m", "target_spawn_offset_m")):
+        if air.get(key) is not None:
+            fields[name] = air[key]
+    if air.get("override_recorded_target_class"):
+        fields["override_recorded_target_class"] = True
+    if cfg.get("conditions"):
+        fields["conditions"] = cfg["conditions"]
+    return fields
+
+
+def _wait_for_tiles(session: SessionClient, fields: dict, timeout_s: float) -> float:
+    """PREPARE + очікування тайлів у точці старту. Таймаут — помилка: прогін над недовантаженою
+    місцевістю не можна порівнювати з іншими."""
+    resp = session.request("PREPARE", **{k: fields[k] for k in ("mode", "scenario_slot", "conditions") if k in fields})
+    if not resp.get("ok"):
+        raise SystemExit(f"[uavlab] Unreal відхилив PREPARE: {resp.get('error')}")
+    began = time.monotonic()
+    while True:
+        tiles = session.request("STATUS").get("tiles") or {}
+        waited = time.monotonic() - began
+        if tiles.get("ready"):
+            _log(f"Тайли в точці старту завантажено за {waited:.1f} с")
+            return waited
+        if waited > timeout_s:
+            session.try_request("RESET_CONDITIONS")
+            raise SystemExit(f"[uavlab] Тайли не завантажились за {timeout_s:.0f} с "
+                             f"(прогрес {tiles.get('progress', 0):.1f} %)")
+        time.sleep(0.25)
+
+
 def run_test(controller_path: str | Path, cfg: dict) -> Path:
     controller_path = Path(controller_path).resolve()
     controller = load_controller(controller_path, cfg.get("controller_class"))
@@ -104,7 +148,10 @@ def run_test(controller_path: str | Path, cfg: dict) -> Path:
 
     zctx = zmq.Context()
     bus = SensorBusClient(zctx, ep["sensors"])
-    commands = CommandClient(zctx, ep["commands"])
+    lockstep = bool((sim_cfg.get("lockstep") or {}).get("enabled"))
+    if lockstep and cfg["start"] != "auto":
+        raise SystemExit("[uavlab] Покроковий режим (simulation.lockstep) працює лише зі start: auto.")
+    commands = CommandClient(zctx, ep["commands"], lockstep=lockstep)
     session = SessionClient(zctx, ep["control"], ep["events"])
 
     _log(f"Тест: {cfg['name']}  |  алгоритм: {controller_path.name} ({type(controller).__name__})")
@@ -126,16 +173,20 @@ def run_test(controller_path: str | Path, cfg: dict) -> Path:
     status = session.try_request("STATUS") if has_session else None
 
     if status and status.get("running"):
+        if any(k in _start_fields(cfg) for k in ("lockstep", "conditions", "tracker_class", "target_class")):
+            raise SystemExit("[uavlab] Симуляція вже запущена, а конфіг задає умови, літаки або покроковий режим — "
+                             "вони діють лише зі старту. Зупиніть симуляцію (Q) і повторіть.")
         session_id = status.get("session_id")
         _log(f"Симуляція вже запущена — під'єднуюсь до сесії {session_id}")
     elif cfg["start"] == "auto":
-        fields = {"mode": cfg.get("mode")}
-        if cfg.get("scenario_slot"):
-            fields["scenario_slot"] = cfg["scenario_slot"]
-        if cfg.get("autopilot_pid"):
-            fields["pid_overrides"] = cfg["autopilot_pid"]  # застосовуються до побудови маніфесту
-        if sim_cfg.get("fixed_step_s"):
-            fields["fixed_step_s"] = float(sim_cfg["fixed_step_s"])
+        fields = _start_fields(cfg)
+        new_fields = [k for k in ("conditions", "tracker_class", "target_class", "lockstep", "target_spawn_offset_m") if k in fields]
+        if (new_fields or (cfg.get("wait_for_tiles") or {}).get("enabled")) and not session.request("LIST_AIRCRAFT").get("ok"):
+            # Стара збірка мовчки пропустила б невідомі поля START — прогін пішов би не в тих умовах.
+            raise SystemExit(f"[uavlab] Збірка Unreal не підтримує {', '.join(new_fields) or 'wait_for_tiles'} — перезберіть C++ модуль.")
+        wait_cfg = cfg.get("wait_for_tiles") or {}
+        if wait_cfg.get("enabled"):
+            _wait_for_tiles(session, fields, float(wait_cfg.get("timeout_s", 180.0)))
         resp = session.request("START", **fields)
         if not resp.get("ok"):
             raise SystemExit(f"[uavlab] Unreal відхилив START: {resp.get('error')}")
@@ -145,6 +196,12 @@ def run_test(controller_path: str | Path, cfg: dict) -> Path:
             _log("УВАГА: автопілот (UAttitudeControlComponent) не активний — команди не впливатимуть на літак. "
                  "Використовуйте режим AutoTrack або PlaybackAndAutoTrack.")
         _report_time_mode(resp, sim_cfg)
+        if lockstep and not resp.get("lockstep_active"):
+            session.try_request("STOP", reason="lockstep_unavailable")
+            raise SystemExit("[uavlab] Unreal не ввімкнув покроковий режим: потрібні автопілот (AutoTrack / "
+                             "PlaybackAndAutoTrack) та активна шина сенсорів.")
+        if lockstep:
+            _log(f"Покроковий режим: симуляція чекає на алгоритм, затримка команд {sim_cfg['lockstep']['latency_s']} с")
     else:
         session_id = waiter.wait_for_session_start()
 
@@ -230,12 +287,25 @@ def run_test(controller_path: str | Path, cfg: dict) -> Path:
         clock_repatched = False
         last_print = 0.0
         prev_cmd: Optional[Command] = None
+        pending_seq: Optional[int] = None  # покроковий режим: пакет, обробку якого ще не підтверджено
+        last_seq = 0
 
         while stop_reason is None:
             timeout_ms = 20
+            if pending_seq is not None:  # минула ітерація завершилась — усі її команди вже надіслано
+                commands.step_done(pending_seq)
+                pending_seq = None
+                last_bus_wall = time.monotonic()  # увесь час кроку шина чекала на нас, а не мовчала
 
             # ── шина сенсорів ──────────────────────────────────────────────
-            for envelope, payloads in bus.receive_all(timeout_ms):
+            for envelope, payloads in bus.receive_all(timeout_ms, limit=1 if lockstep else None):
+                if lockstep:
+                    seq = int(envelope.get("seq", 0))
+                    pending_seq = seq
+                    last_bus_wall = time.monotonic()
+                    if seq <= last_seq:
+                        continue  # повтор: Unreal не дочекався підтвердження й надіслав пакет ще раз
+                    last_seq = seq
                 bus_time = float(envelope.get("timestamp", 0.0))
                 wall = time.time()
                 last_bus_wall = time.monotonic()
@@ -320,7 +390,7 @@ def run_test(controller_path: str | Path, cfg: dict) -> Path:
                     stop_reason = "controller_exception"
             latency_ms = (time.perf_counter() - t0) * 1000.0
 
-            sent = commands.send(cmd) if cmd is not None else False
+            sent = commands.send(cmd, obs.t if lockstep else None) if cmd is not None else False
             logs, ctrl_events = ctx._take()
             if live is not None:
                 live.add_markers(ctx._take_map())
@@ -404,6 +474,8 @@ def run_test(controller_path: str | Path, cfg: dict) -> Path:
             "use_truth": use_truth,
             "collisions": collisions,
             "controller_exceptions": step_errors,
+            "lockstep": lockstep,
+            "lockstep_latency_s": float(sim_cfg["lockstep"].get("latency_s", 0.0)) if lockstep else None,
             "session_channel": has_session,
             "sensor_topics_not_recorded": recorder.skipped_sensor_topics,
         }

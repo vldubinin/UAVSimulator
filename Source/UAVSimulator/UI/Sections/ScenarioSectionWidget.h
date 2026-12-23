@@ -6,6 +6,7 @@
 #include "UAVSimulator/Entity/OnboardTargetMode.h"
 #include "ScenarioSectionWidget.generated.h"
 
+class UCheckBox;
 class UComboBoxString;
 class UEditableText;
 class USpinBox;
@@ -50,12 +51,26 @@ protected:
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UComboBoxString> ComboBoxSensorsMode;
 
+	/** Літак апарата, що випробовується. Перелік — усі Blueprint-нащадки AAirplane (AircraftCatalog).
+	 *  OptionalWidget: старі версії WBP_ScenarioSection без цих списків далі працюють. */
+	UPROPERTY(meta = (BindWidget, OptionalWidget = true))
+	TObjectPtr<UComboBoxString> ComboBoxTrackerAircraft;
+
+	/** Літак цілі; у режимах RecordTarget і Free — літак, яким керує пілот. */
+	UPROPERTY(meta = (BindWidget, OptionalWidget = true))
+	TObjectPtr<UComboBoxString> ComboBoxTargetAircraft;
+
+	/** Режими відтворення: замінити записаний клас цілі на вибраний у ComboBoxTargetAircraft. */
+	UPROPERTY(meta = (BindWidget, OptionalWidget = true))
+	TObjectPtr<UCheckBox> CheckBoxOverrideRecordedTarget;
+
 protected:
 	virtual void OnSectionActivated_Implementation() override;
 
 private:
 	void PopulateModeComboBox();
 	void PopulateOnboardModeComboBoxes();
+	void PopulateAircraftComboBoxes();
 	void SyncFromGameMode();
 	void RefreshOffsetVisibility(ESimulatorMode Mode);
 	void RefreshTrajectoryNameVisibility(ESimulatorMode Mode);
@@ -69,6 +84,9 @@ private:
 	UFUNCTION() void OnOffsetDistanceChanged(float Value);
 	UFUNCTION() void OnOnboardCameraModeSelectionChanged(FString SelectedItem, ESelectInfo::Type SelectionType);
 	UFUNCTION() void OnSensorsModeSelectionChanged(FString SelectedItem, ESelectInfo::Type SelectionType);
+	UFUNCTION() void OnTrackerAircraftSelectionChanged(FString SelectedItem, ESelectInfo::Type SelectionType);
+	UFUNCTION() void OnTargetAircraftSelectionChanged(FString SelectedItem, ESelectInfo::Type SelectionType);
+	UFUNCTION() void OnOverrideRecordedTargetChanged(bool bIsChecked);
 
 	static FString ModeToString(ESimulatorMode Mode);
 	static ESimulatorMode StringToMode(const FString& Str);

@@ -5,6 +5,7 @@
 #include "UAVSimulator/Components/FlightDynamicsComponent.h"
 
 #include "GameFramework/Actor.h"
+#include "UAVSimulator/Subsystem/UAVSimulationSubsystem.h"
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
@@ -58,6 +59,11 @@ void UGeoPositionDroneComponent::TickComponent(float DeltaTime, ELevelTick TickT
 
 	const FVector LocalPositionCm = Georeference->GetActorTransform().InverseTransformPosition(Owner->GetActorLocation());
 	LatestLongitudeLatitudeHeight = Georeference->TransformUnrealPositionToLongitudeLatitudeHeight(LocalPositionCm);
+	if (!ApplyReceiverErrors(LatestLongitudeLatitudeHeight, DeltaTime))
+	{
+		bHasData = false; // топік зникає з пакетів шини, доки літак не вийде із зони
+		return;
+	}
 	LatestTimestamp                = GetWorld()->GetTimeSeconds();
 	bHasData                       = true;
 
@@ -92,6 +98,28 @@ void UGeoPositionDroneComponent::TickComponent(float DeltaTime, ELevelTick TickT
 // ─────────────────────────────────────────────────────────────────────────────
 // IUAVSensorInterface — викликається в ігровому потоці з SensorBusComponent
 // ─────────────────────────────────────────────────────────────────────────────
+
+bool UGeoPositionDroneComponent::ApplyReceiverErrors(FVector& LLH, float DeltaTime)
+{
+	const UUAVSimulationSubsystem* Subsystem = GetWorld()->GetSubsystem<UUAVSimulationSubsystem>();
+	if (!Subsystem) return true;
+
+	const FSensorErrorSettings& E = Subsystem->SensorErrors;
+	Errors.Prepare(E.Seed, TEXT("gps"));
+	// Послідовність просуваємо завжди, щоб похибка після втрати сигналу не залежала від її тривалості.
+	FVector OffsetM = Errors.Correlated(FVector(E.GpsHorizontalM, E.GpsHorizontalM, E.GpsVerticalM), E.GpsCorrelationS, DeltaTime);
+
+	const float Jamming = Subsystem->GetEWIntensityAtLocation(GetOwner()->GetActorLocation());
+	if (E.GpsEwLossIntensity > 0.0 && Jamming >= E.GpsEwLossIntensity) return false;
+	OffsetM += Errors.GetFixedHorizontalDirection() * (E.GpsEwShiftM * Jamming);
+
+	// X — схід, Y — північ, Z — вгору; для зсувів у десятки метрів досить сферичної Землі.
+	constexpr double MetersPerDegree = 111320.0;
+	LLH.X += OffsetM.X / (MetersPerDegree * FMath::Max(0.01, FMath::Cos(FMath::DegreesToRadians(LLH.Y))));
+	LLH.Y += OffsetM.Y / MetersPerDegree;
+	LLH.Z += OffsetM.Z;
+	return true;
+}
 
 bool UGeoPositionDroneComponent::GetLatestFrame(FSensorFrame& OutFrame)
 {

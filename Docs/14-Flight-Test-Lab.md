@@ -154,6 +154,48 @@ analysis:
 | `{"command":"STOP","reason":"time_limit"}` | `StopSimulationAndShowMenu()` (те саме, що `Q`); причина в `session_end` — `bench:<reason>` |
 | `{"command":"SET_AUTOPILOT_PID","pid_overrides":{"roll":{"kp":3}}}` | PID автопілота всіх активних літаків **на час сесії** (Blueprint не змінюється); оновлює маніфест, подія `pid_changed`; відповідь `applied_to` |
 
+| `{"command":"LIST_AIRCRAFT"}` | `aircraft` — імена Blueprint-нащадків `AAirplane` (`Util/AircraftCatalog`) |
+| `{"command":"SET_CONDITIONS","conditions":{...}}` / `RESET_CONDITIONS` | умови середовища (нижче) / повернення налаштувань меню |
+| `{"command":"PREPARE","mode","scenario_slot","conditions"}` | застосовує умови й починає довантаження тайлів Cesium у точці старту; готовність — `STATUS.tiles {warmup_active, ready, progress}` |
+
+`START` додатково приймає (усе діє лише на сесію): `conditions`; `tracker_class`, `target_class`,
+`override_recorded_target_class`, `target_spawn_offset_m`; `lockstep {latency_s, timeout_s}`; `fixed_step_s`.
+Невдалий старт повертає `ok: false` з причиною й не лишає сцену наполовину створеною.
+
+**Літаки.** Апарат і ціль вибираються окремо. У режимах відтворення ціль за замовчуванням має клас, яким
+траєкторію записано; інший клас — лише з `override_recorded_target_class: true`.
+
+**Умови** (`UTestConditionsSubsystem`). Опис спершу перевіряється повністю; невідомий ключ — помилка. Перед
+першою зміною запам'ятовується стан світу, після сесії він відновлюється; слоти меню не змінюються.
+Маніфест (`environment`) містить фактичний стан, прочитаний зі світу.
+
+| Ключ | Значення |
+|------|----------|
+| `solar_time`, `time_speed` | година доби 0–24; швидкість плину часу (0 — стоїть) |
+| `clouds {coverage, density, speed}`, `rain_intensity`, `fog_intensity`, `street_lights_brightness` | як у меню |
+| `wind [...]`, `ew_zones [...]` | формат `env_actors.json` |
+| `start {latitude, longitude, altitude, heading_deg}` | точка старту замість `PlayerStart` |
+| `turbulence {level \| sigma_mps, length_scale_m, seed}` | неперервна турбулентність Драйдена |
+| `sensor_errors {seed, gps, altimeter, attitude, gyro, accelerometer}` | похибки сенсорів |
+
+**Турбулентність** (`Util/DrydenTurbulence`). Просторове «заморожене» поле поривів зі спектром Драйдена за
+MIL-F-8785C, додається до вітру в центрі тиску кожної поверхні. Порив залежить від точки й зерна, тому
+прогони з одним зерном порівнянні. Рівні: `light` σ = 0,77 м/с (W20 = 15 вузлів), `moderate` σ = 1,54 м/с
+(30 вузлів); σ = 0,1·W20, L = 304,8 м. Поле ізотропне, що відповідає стандарту від 1000 ft (≈ 305 м) над
+місцевістю; анізотропні масштаби для менших висот не реалізовано.
+
+**Похибки сенсорів** (`Util/SensorErrorModel`), за замовчуванням нульові. `noise_*` — СКВ білого шуму;
+`bias_*` — СКВ сталого зсуву, що обирається раз на політ. GPS: корельована похибка (`horizontal_m`,
+`vertical_m`, `correlation_s`), зсув у зоні РЕБ `ew_shift_m` × інтенсивність, втрата сигналу від
+`ew_loss_intensity` (топік зникає з пакетів). `drone_position` і `flight_truth` завжди точні.
+
+**Покроковий режим** (`lockstep`). Симуляція чекає, доки алгоритм підтвердить обробку пакета шини
+(`{"command_type":"STEP_DONE","seq"}` у сокет команд; `seq` — у конверті пакета). Команда несе `obs_time` і
+діє з моменту `obs_time + latency_s` часу симуляції, але не раніше наступного кадру. Камера при цьому кодує
+кадр у тому самому такті з частотою за часом симуляції. Результат не залежить від швидкості комп'ютера чи
+детектора. Без підтвердження пакет повторюється щоразу через 0,1 с; через `timeout_s` реального часу сесія
+завершується з причиною `lockstep_timeout`.
+
 `START` також приймає `"pid_overrides"` — вони застосовуються в `NotifySimulationStarted()` **до** побудови
 маніфесту. Поля осі (`roll` / `pitch` / `yaw_rate`): `kp`, `ki`, `kd`, `integral_clamp`, `derivative_filter_s`,
 `invert_output` (bool), `gain_schedule` (`"keep"` | `"disable"` — `FPidController::DisableGainSchedule()`
@@ -232,6 +274,28 @@ Payload:
 - `autopilot.*` — нові геттери `UAttitudeControlComponent` (`GetTarget*`, `GetLast*Cmd`,
   `GetLastCommandWorldTime`, `GetReceivedCommandCount`, `IsAutopilotActive`).
 - `load_factor_g` — `(a + g)·Up / g` з різниці швидкостей між тіками.
+
+## Візуальна навігація за орієнтирами: `examples/visual_landmarks.py`
+
+Адаптер алгоритму `visual_autopilote`: YOLO → зіставлення з відомими точками → PnP → згладжування →
+автопілот. Спільний код позиціювання — `visual_autopilote/landmark_pnp.py`. Конфіг —
+`test_configs/visual_landmarks.yaml`. `controller_params`: `weights`, `camera_hfov_deg`, `waypoints`,
+`waypoint_radius_m`, `autopilote_overrides`, `vision_overrides`.
+
+Метрика `position_estimate` (`filtered`, `raw`) порівнює `ctx.log("est_lat" / "est_lon" / "est_alt_m")` з
+ground truth: `horizontal_m`, `vertical_m`, `total_m` (rms, median, p95, max), `fix_fraction`, `longest_gap_s`.
+Вона доступна будь-якому алгоритму, що логує ці змінні.
+
+Зіставлення детекцій використовує піксельні координати орієнтирів, які видає симулятор
+(`cesium_objects` / `custom_objects`), тобто їх обчислено за справжнім положенням камери.
+
+## Серії тестів: `uavlab series`
+
+`uavlab series series.yaml` проганяє матрицю «умови × зерна» і пише `runs.csv`, `summary.csv`, `summary.md`
+(середнє ± СКВ, кількість успішних). Формат файлу — на початку `uavlab/series.py`. Перервана серія
+продовжується тією самою командою. Недійсні прогони (немає сесії, відставання фізики, втрата зв'язку)
+повторюються до `max_attempts` і до зведення не входять. Якщо алгоритм чи конфіг змінився після початку
+серії, запуск відхиляється.
 
 ## Жива карта: `--map`
 
@@ -438,6 +502,18 @@ diff, код головного файлу з номерами рядків.
 друкуються значення для Blueprint (`AttitudeControl` → `RollPid`/`PitchPid`/`YawRatePid`) — або залиште
 `autopilot_pid` у конфігу.
 
+### Підбір коефіцієнтів Optuna: `--method llm | optuna | hybrid`
+
+`improve.method`: `llm` (за замовчуванням) — зміни вносить лише агент; `optuna` — лише підбір коефіцієнтів
+TPE; `hybrid` — спершу підбір, а якщо він вичерпав `tuner.budget` або `tuner.patience` прогонів поспіль не
+покращив результат — агент. Після прийнятої правки **коду** виконується короткий повторний підбір
+(`tuner.retune_budget`) у межах ± 25 % діапазону навколо поточних значень. Кожна спроба — звичайна версія
+`vN` з тими самими замороженими критеріями; `source` в історії показує, хто її створив.
+
+Простір задається наперед: `improve.tuner.space: {"autopilot_pid.roll.kp": {low: 0.5, high: 4}, ...}` (або
+`choices`). `improve.max_flights` — спільна межа прогонів для порівняння методів. На сценарії
+`validation_configs` переносяться лише зміни відносно v0, тож маршрут нового сценарію лишається його власним.
+
 ### Продовження перерваного прогону: `--resume`
 
 ```powershell
@@ -626,6 +702,9 @@ uavlab apply improve/<run_id>
   `--no-iteration-analysis` здешевлює, але агент тоді не бачить діагнозу аналізу.
 
 ## Перевірка без Unreal
+
+`python -m unittest discover -s tests` у `flight_lab` — покроковий режим, адаптер візуальної навігації, цикл
+покращення й серії на імітації рушія.
 
 Мок-симулятор (4 ZMQ-канали) легко написати на ~100 рядках Python; стенд проганявся
 на такому моку наскрізно: `start: auto` і `start: wait`, зупинка зі стенда (`time_limit`) і

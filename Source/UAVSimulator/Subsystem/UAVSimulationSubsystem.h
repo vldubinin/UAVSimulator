@@ -6,6 +6,8 @@
 #include "Subsystems/WorldSubsystem.h"
 #include "UAVSimulator/Entity/SimulatorMode.h"
 #include "UAVSimulator/Entity/OnboardTargetMode.h"
+#include "UAVSimulator/Util/DrydenTurbulence.h"
+#include "UAVSimulator/Util/SensorErrorModel.h"
 #include "UAVSimulationSubsystem.generated.h"
 
 class AEWZoneActor;
@@ -75,6 +77,16 @@ public:
 	 *  (AEnvironmentActorManager::RefreshWindVectors). */
 	TArray<TWeakObjectPtr<AWindActor>> WindVectors;
 
+	/** Похибки бортових сенсорів. За замовчуванням усі нульові; задає стенд (UTestConditionsSubsystem). */
+	FSensorErrorSettings SensorErrors;
+
+	/** Неперервна турбулентність; σ = 0 — вимкнено. Після зміни параметрів — SetTurbulence. */
+	void SetTurbulence(const FDrydenTurbulence& InTurbulence);
+	const FDrydenTurbulence& GetTurbulence() const { return Turbulence; }
+
+	/** Інтенсивність РЕБ [0,1] у точці — максимум серед усіх зон. */
+	float GetEWIntensityAtLocation(const FVector& WorldLocation) const;
+
 	FOnVisualSettingsChanged OnVisualSettingsChanged;
 	FOnCameraSettingsChanged OnCameraSettingsChanged;
 	FOnSensorSettingsChanged OnSensorSettingsChanged;
@@ -88,9 +100,12 @@ public:
 	void SetEWSettings(const TArray<TWeakObjectPtr<AEWZoneActor>>& Zones);
 	void SetWindSettings(const TArray<TWeakObjectPtr<AWindActor>>& Vectors);
 
-	/** Сумарна швидкість вітру у заданій світовій точці, см/с — векторна сума внесків усіх
+	/** Сумарна швидкість вітру у заданій світовій точці, см/с — турбулентність плюс внески всіх
 	 *  WindVectors (на відміну від EW-перешкод, які беруть максимум: вітер — фізична
 	 *  швидкість, тож перекриваючі поля мають складатися, як і в наявній системі вихрового
 	 *  сліду, UFlightDynamicsComponent::GetInducedVelocity, а не РЕБ-абстракція [0,1]). */
 	FVector GetWindVelocityAtLocation(const FVector& WorldLocation) const;
+
+private:
+	FDrydenTurbulence Turbulence;
 };

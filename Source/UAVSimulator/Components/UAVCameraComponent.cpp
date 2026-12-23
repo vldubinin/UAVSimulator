@@ -360,6 +360,9 @@ void UUAVCameraComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 	if (!bIsProcessingEnabled) return;
 
+	RenderedFrameTime = PreviousTickTime;
+	PreviousTickTime  = GetWorld()->GetTimeSeconds();
+
 	SyncCesiumSceneCaptureCamera();
 	UpdateEWInterference();
 
@@ -408,17 +411,27 @@ void UUAVCameraComponent::ProcessFrame()
 
 	if (RGBFrameReadyEvent)
 	{
-		const double Now = FPlatformTime::Seconds();
-		if ((Now - LastRGBEncodeTime) >= MinEncodeInterval)
+		const double Now = GetEncodeClock();
+		// RenderedFrameTime == 0 — перший такт: у RenderTarget ще нічого не відрендерено.
+		if (RenderedFrameTime > 0.0 && (Now - LastRGBEncodeTime) >= MinEncodeInterval)
 		{
 			LastRGBEncodeTime = Now;
+			if (bSimTimeCapture)
+			{
+				if (EncodeJpegNow(ProcessedFrameBuffer.data, TickRGBPayload))
+				{
+					TickRGBTimestamp = RenderedFrameTime;
+					bHasTickRGBFrame = true;
+				}
+			}
+			else
 			{
 				FScopeLock Lock(&RGBFrameMutex);
 				FMemory::Memcpy(PendingRGBBGRA.GetData(), ProcessedFrameBuffer.data, CVWidth * CVHeight * 4);
-				PendingRGBTimestamp = GetWorld()->GetTimeSeconds();
+				PendingRGBTimestamp = RenderedFrameTime;
 				bHasPendingRGBFrame = true;
 			}
-			RGBFrameReadyEvent->Trigger();
+			if (!bSimTimeCapture) RGBFrameReadyEvent->Trigger();
 		}
 	}
 
@@ -437,7 +450,7 @@ void UUAVCameraComponent::CaptureMask()
 	if (!CaptureComponent || !MaskRenderTarget || !MaskPostProcessMaterial) return;
 	if (!MaskFrameReadyEvent) return;
 
-	const double Now = FPlatformTime::Seconds();
+	const double Now = GetEncodeClock();
 	if ((Now - LastMaskEncodeTime) < MinEncodeInterval) return;
 
 	// Позичаємо CaptureComponent, спрямовуємо на MaskRenderTarget, впроваджуємо матеріал пост-процесу.
@@ -464,6 +477,16 @@ void UUAVCameraComponent::CaptureMask()
 	if (ColorBuffer.Num() != CVWidth * CVHeight) return;
 
 	LastMaskEncodeTime = Now;
+	if (bSimTimeCapture)
+	{
+		// Маску знято щойно (CaptureScene у цьому такті), тож її час — поточний.
+		if (EncodeJpegNow(reinterpret_cast<const uint8*>(ColorBuffer.GetData()), TickMaskPayload))
+		{
+			TickMaskTimestamp = GetWorld()->GetTimeSeconds();
+			bHasTickMaskFrame = true;
+		}
+		return;
+	}
 	{
 		FScopeLock Lock(&MaskFrameMutex);
 		FMemory::Memcpy(PendingMaskBGRA.GetData(), ColorBuffer.GetData(), CVWidth * CVHeight * 4);
@@ -471,6 +494,42 @@ void UUAVCameraComponent::CaptureMask()
 		bHasPendingMaskFrame = true;
 	}
 	MaskFrameReadyEvent->Trigger();
+}
+
+double UUAVCameraComponent::GetEncodeClock() const
+{
+	return bSimTimeCapture ? GetWorld()->GetTimeSeconds() : FPlatformTime::Seconds();
+}
+
+void UUAVCameraComponent::SetSimTimeCapture(bool bEnable)
+{
+	if (bSimTimeCapture == bEnable) return;
+	bSimTimeCapture = bEnable;
+	// Годинники мають різний початок відліку — старі позначки з новим годинником не порівнюємо.
+	LastRGBEncodeTime  = -MinEncodeInterval;
+	LastMaskEncodeTime = -MinEncodeInterval;
+	bHasTickRGBFrame   = false;
+	bHasTickMaskFrame  = false;
+	FScopeLock RGBLock(&LatestRGBMutex);
+	FScopeLock MaskLock(&LatestMaskMutex);
+	bHasLatestRGBFrame  = false;
+	bHasLatestMaskFrame = false;
+}
+
+bool UUAVCameraComponent::EncodeJpegNow(const uint8* BGRA, TArray<uint8>& Out)
+{
+	if (!SyncWrapper.IsValid())
+	{
+		SyncWrapper = FModuleManager::LoadModuleChecked<IImageWrapperModule>(FName("ImageWrapper")).CreateImageWrapper(EImageFormat::JPEG);
+	}
+	if (!SyncWrapper.IsValid() || !SyncWrapper->SetRaw(BGRA, static_cast<int64>(CVWidth) * CVHeight * 4, CVWidth, CVHeight, ERGBFormat::BGRA, 8))
+	{
+		return false;
+	}
+	const TArray64<uint8>& Compressed = SyncWrapper->GetCompressed(JpegQuality);
+	Out.Reset();
+	Out.Append(Compressed.GetData(), static_cast<int32>(Compressed.Num()));
+	return Out.Num() > 0;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

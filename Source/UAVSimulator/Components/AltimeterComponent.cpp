@@ -1,5 +1,6 @@
 #include "AltimeterComponent.h"
 #include "GameFramework/Actor.h"
+#include "UAVSimulator/Subsystem/UAVSimulationSubsystem.h"
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
@@ -23,6 +24,12 @@ void UAltimeterComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 
 	// Unreal використовує см; конвертуємо в метри
 	LatestAltitudeMeters = Owner->GetActorLocation().Z * 0.01f;
+	if (const UUAVSimulationSubsystem* Subsystem = GetWorld()->GetSubsystem<UUAVSimulationSubsystem>())
+	{
+		const FSensorErrorSettings& E = Subsystem->SensorErrors;
+		Errors.Prepare(E.Seed, TEXT("altimeter"));
+		LatestAltitudeMeters += static_cast<float>(Errors.NoiseAndBias(E.AltimeterNoiseM, E.AltimeterBiasM).Z);
+	}
 	LatestTimestamp      = GetWorld()->GetTimeSeconds();
 	bHasData             = true;
 }

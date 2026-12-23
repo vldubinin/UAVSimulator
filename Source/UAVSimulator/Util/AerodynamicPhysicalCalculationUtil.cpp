@@ -9,6 +9,11 @@
 #include "HAL/PlatformFileManager.h"
 #include "HAL/PlatformProcess.h"
 #include "Engine/DataTable.h"
+#include "Misc/Crc.h"
+#include "Misc/SecureHash.h"
+#include "Serialization/JsonWriter.h"
+#include "Serialization/JsonSerializer.h"
+#include "Dom/JsonObject.h"
 
 void AerodynamicPhysicalCalculationUtil::GenerateAerodynamicPhysicalConfigutation(TArray<UAerodynamicSurfaceSC*> Surfaces)
 {
@@ -43,6 +48,90 @@ void AerodynamicPhysicalCalculationUtil::GenerateAerodynamicPhysicalConfigutatio
 			// AttachAssetToSurface використовує StaticFindObject, який знаходить об'єкти в пам'яті одразу.
 			Surface->Modify();
 			AttachAssetToSurface(RootSurface, AssetPath);
+		}
+	}
+}
+
+void AerodynamicPhysicalCalculationUtil::GenerateSurfacePolars(
+	const TArray<UAerodynamicSurfaceSC*>& Surfaces, float Reynolds, int32 FlapStepDeg)
+{
+	const auto ToText = [](const TSharedRef<FJsonObject>& Object)
+	{
+		FString Text;
+		FJsonSerializer::Serialize(Object, TJsonWriterFactory<>::Create(&Text));
+		return Text;
+	};
+
+	for (UAerodynamicSurfaceSC* Surface : Surfaces)
+	{
+		if (!Surface || !Surface->Profile || Surface->SurfaceForm.Num() < 2)
+			continue;
+
+		const FString Airfoil = FindPathToProfile(Surface);
+		if (Airfoil.IsEmpty())
+		{
+			UE_LOG(LogUAV, Error, TEXT("Поляри %s: поруч із профілем має бути рівно один файл .dat"), *Surface->GetName());
+			continue;
+		}
+
+		TArray<FAerodynamicSurfaceStructure>& Form = Surface->SurfaceForm;
+		TArray<TSharedPtr<FJsonValue>> Sections;
+		for (int32 i = 0; i < Form.Num() - 1; i++)
+		{
+			const TSharedRef<FJsonObject> Section = MakeShared<FJsonObject>();
+			Section->SetNumberField(TEXT("root_chord"), Form[i].ChordSize);
+			Section->SetNumberField(TEXT("tip_chord"),  Form[i + 1].ChordSize);
+			Section->SetNumberField(TEXT("span"),       Form[i + 1].Offset.Y);
+			Section->SetNumberField(TEXT("offset_x"),   Form[i + 1].Offset.X);
+			Section->SetNumberField(TEXT("min_flap"),   Form[i].MinFlapAngle);
+			Section->SetNumberField(TEXT("max_flap"),   Form[i].MaxFlapAngle);
+			Section->SetNumberField(TEXT("hinge"),      (Form[i].StartFlapPosition + Form[i].EndFlapPosition) / 200.0);
+			Section->SetStringField(TEXT("flap_type"),  StaticEnum<EFlapType>()->GetNameStringByValue((int64)Form[i].FlapType));
+			Sections.Add(MakeShared<FJsonValueObject>(Section));
+		}
+
+		const TSharedRef<FJsonObject> Spec = MakeShared<FJsonObject>();
+		Spec->SetNumberField(TEXT("version"),      1);  // збільшити, якщо змінюється метод розрахунку
+		Spec->SetStringField(TEXT("airfoil_hash"), LexToString(FMD5Hash::HashFile(*Airfoil)));
+		Spec->SetBoolField(TEXT("mirror"),         Surface->Mirror);
+		Spec->SetNumberField(TEXT("reynolds"),     Reynolds);
+		Spec->SetNumberField(TEXT("flap_step"),    FlapStepDeg);
+		Spec->SetArrayField(TEXT("sections"),      Sections);
+
+		// Контрольна сума — до шляху й назви: від них результат не залежить.
+		const FString Id = FString::Printf(TEXT("%s_%08x"), *FPaths::GetBaseFilename(Airfoil), FCrc::StrCrc32(*ToText(Spec)));
+		TArray<FString> Assets;
+		TArray<TSharedPtr<FJsonValue>> AssetValues;
+		bool bAllExist = true;
+		for (int32 i = 0; i < Sections.Num(); i++)
+		{
+			const FString Asset = FString::Printf(TEXT("/Game/DataTables/DT_SurfacePolar_%s_sec_%d"), *Id, i);
+			bAllExist &= DoesAssetExist(Asset);
+			Assets.Add(Asset);
+			AssetValues.Add(MakeShared<FJsonValueString>(Asset));
+		}
+
+		if (!bAllExist)
+		{
+			Spec->SetStringField(TEXT("name"),    Surface->GetName());
+			Spec->SetStringField(TEXT("airfoil"), Airfoil);
+			Spec->SetArrayField(TEXT("assets"),   AssetValues);
+
+			const FString SpecPath = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("PolarCache") / Id + TEXT(".json"));
+			if (!FFileHelper::SaveStringToFile(ToText(Spec), *SpecPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+			{
+				UE_LOG(LogUAV, Error, TEXT("Поляри %s: не вдалося записати %s"), *Surface->GetName(), *SpecPath);
+				continue;
+			}
+			AerodynamicToolRunner::RunPythonScript(FString::Printf(TEXT("\"%s\" \"%s\""),
+				*(FPaths::ProjectDir() + TEXT("Tools/OpenVSP/surface_polars.py")), *SpecPath));
+		}
+
+		Surface->Modify();
+		for (int32 i = 0; i < Assets.Num(); i++)
+		{
+			if (!AttachAssetToSurface(Form[i], Assets[i]))
+				UE_LOG(LogUAV, Error, TEXT("Поляри %s: немає таблиці %s, лишилася попередня"), *Surface->GetName(), *Assets[i]);
 		}
 	}
 }

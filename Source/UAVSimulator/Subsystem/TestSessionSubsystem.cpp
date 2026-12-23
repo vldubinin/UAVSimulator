@@ -10,7 +10,9 @@
 #include "UAVSimulator/Components/AttitudeControlComponent.h"
 #include "UAVSimulator/Components/SensorBusComponent.h"
 #include "UAVSimulator/Interfaces/UAVSensorInterface.h"
+#include "UAVSimulator/Subsystem/TestConditionsSubsystem.h"
 #include "UAVSimulator/Subsystem/UAVSimulationSubsystem.h"
+#include "UAVSimulator/Util/AircraftCatalog.h"
 
 #include "CesiumGeoreference.h"
 #include "Components/StaticMeshComponent.h"
@@ -155,7 +157,35 @@ TStatId UTestSessionSubsystem::GetStatId() const
 void UTestSessionSubsystem::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+	if (!DeferredStopReason.IsEmpty())
+	{
+		const FString Reason = MoveTemp(DeferredStopReason);
+		DeferredStopReason.Reset();
+		StopNow(Reason);
+	}
 	PollControl();
+}
+
+void UTestSessionSubsystem::PumpControlWhileWaiting()
+{
+	TGuardValue<bool> Guard(bPumpingWhileWaiting, true);
+	PollControl();
+}
+
+void UTestSessionSubsystem::StopNow(const FString& Reason)
+{
+	const AUAVSimulatorGameModeBase* GM = GetSimGameMode(GetWorld());
+	if (!GM || !GM->bSimulationStarted) return;
+
+	SetPendingStopReason(FString::Printf(TEXT("bench:%s"), *Reason));
+	if (AUAVSimulatorPlayerController* PC = GetSimPlayerController(GetWorld()))
+	{
+		PC->StopSimulationAndShowMenu();
+	}
+	else
+	{
+		GetSimGameMode(GetWorld())->StopSimulation();
+	}
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -190,6 +220,84 @@ void UTestSessionSubsystem::PollControl()
 	}
 }
 
+bool UTestSessionSubsystem::ApplyScenarioFields(AUAVSimulatorGameModeBase& GM, const FJsonObject& Req, FString& OutError)
+{
+	FString ModeStr;
+	if (Req.TryGetStringField(TEXT("mode"), ModeStr) && !ModeStr.IsEmpty())
+	{
+		const int64 Value = StaticEnum<ESimulatorMode>()->GetValueByNameString(ModeStr);
+		if (Value == INDEX_NONE)
+		{
+			OutError = FString::Printf(TEXT("unknown mode '%s'"), *ModeStr);
+			return false;
+		}
+		GM.CurrentSimulatorMode = static_cast<ESimulatorMode>(Value);
+	}
+
+	FString Slot;
+	if (Req.TryGetStringField(TEXT("scenario_slot"), Slot) && !Slot.IsEmpty())
+	{
+		GM.ScenarioSlotName = Slot;
+	}
+	return true;
+}
+
+bool UTestSessionSubsystem::ApplySessionOverrides(AUAVSimulatorGameModeBase& GM, const FJsonObject& Req, FString& OutError)
+{
+	const auto ResolveField = [&Req, &OutError](const TCHAR* Key, TSubclassOf<AAirplane>& Out)
+	{
+		FString Name;
+		if (!Req.TryGetStringField(Key, Name) || Name.IsEmpty()) return true;
+		Out = AircraftCatalog::Resolve(Name);
+		if (!Out) OutError = FString::Printf(TEXT("%s: unknown aircraft '%s' (see LIST_AIRCRAFT)"), Key, *Name);
+		return Out != nullptr;
+	};
+
+	TSubclassOf<AAirplane> Tracker, Target;
+	if (!ResolveField(TEXT("tracker_class"), Tracker) || !ResolveField(TEXT("target_class"), Target)) return false;
+
+	bool bOverride = false;
+	const bool bHasOverride = Req.TryGetBoolField(TEXT("override_recorded_target_class"), bOverride);
+	double OffsetM = 0.0;
+	const bool bHasOffset = Req.TryGetNumberField(TEXT("target_spawn_offset_m"), OffsetM);
+
+	if (!SessionOverridesBackup.IsSet())
+	{
+		SessionOverridesBackup = FSessionOverridesBackup{
+			GM.TrackerAirplaneClass.Get(), GM.TargetAirplaneClass.Get(), GM.bOverrideRecordedTargetClass, GM.TargetSpawnOffsetDistance };
+	}
+	if (Tracker)      GM.TrackerAirplaneClass = Tracker;
+	if (Target)       GM.TargetAirplaneClass = Target;
+	GM.bTargetClassRequestedByBench = Target != nullptr;
+	if (bHasOverride) GM.bOverrideRecordedTargetClass = bOverride;
+	if (bHasOffset)   GM.TargetSpawnOffsetDistance = static_cast<float>(OffsetM * 100.0);
+	return true;
+}
+
+void UTestSessionSubsystem::RestoreSessionOverrides()
+{
+	if (SessionOverridesBackup.IsSet())
+	{
+		if (AUAVSimulatorGameModeBase* GM = GetSimGameMode(GetWorld()))
+		{
+			const FSessionOverridesBackup& B = SessionOverridesBackup.GetValue();
+			GM->TrackerAirplaneClass         = B.Tracker.Get();
+			GM->TargetAirplaneClass          = B.Target.Get();
+			GM->bOverrideRecordedTargetClass = B.bOverrideRecorded;
+			GM->TargetSpawnOffsetDistance    = B.TargetOffset;
+			GM->bTargetClassRequestedByBench = false;
+		}
+		SessionOverridesBackup.Reset();
+	}
+
+	if (UTestConditionsSubsystem* Conditions = GetWorld()->GetSubsystem<UTestConditionsSubsystem>())
+	{
+		Conditions->EndTileWarmup();
+		if (bRestoreConditionsOnStop) Conditions->RestoreConditions();
+	}
+	bRestoreConditionsOnStop = false;
+}
+
 FString UTestSessionSubsystem::HandleRequest(const FString& RequestJson)
 {
 	TSharedPtr<FJsonObject> Req;
@@ -205,6 +313,69 @@ FString UTestSessionSubsystem::HandleRequest(const FString& RequestJson)
 
 	UWorld* World = GetWorld();
 	AUAVSimulatorGameModeBase* GM = GetSimGameMode(World);
+	UTestConditionsSubsystem* Conditions = World ? World->GetSubsystem<UTestConditionsSubsystem>() : nullptr;
+
+	const TSharedPtr<FJsonObject>* ConditionsField = nullptr;
+	const bool bHasConditions = Req->HasField(TEXT("conditions"));
+	if (bHasConditions && !Req->TryGetObjectField(TEXT("conditions"), ConditionsField))
+	{
+		return ToJsonString(MakeReply(false, TEXT("'conditions' must be an object")));
+	}
+
+	if (Command == TEXT("LIST_AIRCRAFT"))
+	{
+		TSharedRef<FJsonObject> R = MakeReply(true);
+		TArray<TSharedPtr<FJsonValue>> Names;
+		for (const FAircraftCatalogEntry& Entry : AircraftCatalog::GetAll())
+		{
+			Names.Add(MakeShared<FJsonValueString>(Entry.Name));
+		}
+		R->SetArrayField(TEXT("aircraft"), Names);
+		return ToJsonString(R);
+	}
+
+	if (Command == TEXT("SET_CONDITIONS") || Command == TEXT("RESET_CONDITIONS"))
+	{
+		if (!Conditions) return ToJsonString(MakeReply(false, TEXT("conditions are not available")));
+		// Умови сесії зафіксовані в її маніфесті, тому посеред польоту їх не змінюємо.
+		if (bSessionRunning) return ToJsonString(MakeReply(false, TEXT("conditions cannot change during a session")));
+
+		if (Command == TEXT("RESET_CONDITIONS"))
+		{
+			Conditions->EndTileWarmup();
+			Conditions->RestoreConditions();
+			bRestoreConditionsOnStop = false;
+		}
+		else
+		{
+			FString Error;
+			if (!Conditions->ApplyConditions(bHasConditions ? *ConditionsField : nullptr, Error))
+			{
+				return ToJsonString(MakeReply(false, Error));
+			}
+		}
+		TSharedRef<FJsonObject> R = MakeReply(true);
+		R->SetObjectField(TEXT("environment"), Conditions->DescribeActual());
+		return ToJsonString(R);
+	}
+
+	if (Command == TEXT("PREPARE"))
+	{
+		if (!GM || !Conditions) return ToJsonString(MakeReply(false, TEXT("GameMode is not AUAVSimulatorGameModeBase")));
+		if (GM->bSimulationStarted) return ToJsonString(MakeReply(false, TEXT("simulation already running")));
+
+		FString Error;
+		FTransform StartPose;
+		if (!ApplyScenarioFields(*GM, *Req, Error)) return ToJsonString(MakeReply(false, Error));
+		if (bHasConditions)
+		{
+			if (!Conditions->ApplyConditions(*ConditionsField, Error)) return ToJsonString(MakeReply(false, Error));
+			bRestoreConditionsOnStop = true;
+		}
+		if (!GM->GetPlannedStartTransform(StartPose, Error)) return ToJsonString(MakeReply(false, Error));
+		Conditions->BeginTileWarmup(StartPose);
+		return ToJsonString(MakeReply(true));
+	}
 
 	if (Command == TEXT("PING"))
 	{
@@ -220,6 +391,14 @@ FString UTestSessionSubsystem::HandleRequest(const FString& RequestJson)
 		R->SetStringField(TEXT("session_id"), SessionId);
 		R->SetNumberField(TEXT("sim_time"), World ? World->GetTimeSeconds() : 0.0);
 		if (GM) R->SetStringField(TEXT("mode"), EnumName(GM->CurrentSimulatorMode));
+		if (Conditions)
+		{
+			TSharedRef<FJsonObject> Tiles = MakeShared<FJsonObject>();
+			Tiles->SetBoolField(TEXT("warmup_active"), Conditions->IsTileWarmupActive());
+			Tiles->SetBoolField(TEXT("ready"), Conditions->AreTilesReady());
+			Tiles->SetNumberField(TEXT("progress"), Conditions->GetTileLoadProgress());
+			R->SetObjectField(TEXT("tiles"), Tiles);
+		}
 		return ToJsonString(R);
 	}
 
@@ -235,25 +414,33 @@ FString UTestSessionSubsystem::HandleRequest(const FString& RequestJson)
 		if (!GM) return ToJsonString(MakeReply(false, TEXT("GameMode is not AUAVSimulatorGameModeBase")));
 		if (GM->bSimulationStarted) return ToJsonString(MakeReply(false, TEXT("simulation already running")));
 
-		FString ModeStr;
-		if (Req->TryGetStringField(TEXT("mode"), ModeStr) && !ModeStr.IsEmpty())
+		FString StartError;
+		if (!ApplyScenarioFields(*GM, *Req, StartError) || !ApplySessionOverrides(*GM, *Req, StartError))
 		{
-			const int64 Value = StaticEnum<ESimulatorMode>()->GetValueByNameString(ModeStr);
-			if (Value == INDEX_NONE)
-			{
-				return ToJsonString(MakeReply(false, FString::Printf(TEXT("unknown mode '%s'"), *ModeStr)));
-			}
-			GM->CurrentSimulatorMode = static_cast<ESimulatorMode>(Value);
+			RestoreSessionOverrides();
+			return ToJsonString(MakeReply(false, StartError));
 		}
-
-		FString Slot;
-		if (Req->TryGetStringField(TEXT("scenario_slot"), Slot) && !Slot.IsEmpty())
+		if (bHasConditions)
 		{
-			GM->ScenarioSlotName = Slot;
+			if (!Conditions || !Conditions->ApplyConditions(*ConditionsField, StartError))
+			{
+				RestoreSessionOverrides();
+				return ToJsonString(MakeReply(false, StartError));
+			}
+			bRestoreConditionsOnStop = true;
 		}
 
 		double FixedStep = 0.0;
 		PendingFixedStep = Req->TryGetNumberField(TEXT("fixed_step_s"), FixedStep) ? FixedStep : 0.0;
+
+		const TSharedPtr<FJsonObject>* Lockstep = nullptr;
+		PendingLockstep = Req->TryGetObjectField(TEXT("lockstep"), Lockstep) ? *Lockstep : nullptr;
+		if (PendingLockstep.IsValid() && PendingFixedStep <= 0.0 && !bFixedStepActive)
+		{
+			PendingLockstep.Reset();
+			RestoreSessionOverrides();
+			return ToJsonString(MakeReply(false, TEXT("lockstep requires fixed_step_s > 0")));
+		}
 
 		const TSharedPtr<FJsonObject>* StartOverrides = nullptr;
 		PendingPidOverrides = Req->TryGetObjectField(TEXT("pid_overrides"), StartOverrides) ? *StartOverrides : nullptr;
@@ -267,12 +454,24 @@ FString UTestSessionSubsystem::HandleRequest(const FString& RequestJson)
 			GM->StartSimulation();
 		}
 
+		if (!GM->bSimulationStarted)
+		{
+			PendingFixedStep = 0.0;
+			PendingPidOverrides.Reset();
+			PendingLockstep.Reset();
+			RestoreSessionOverrides();
+			return ToJsonString(MakeReply(false, GM->GetLastStartError()));
+		}
+		if (Conditions) Conditions->EndTileWarmup(/*DelaySeconds=*/2.0f); // бортова камера вже перебирає тайли на себе
+
 		bool bAutopilot = false;
+		bool bLockstep  = false;
 		for (TActorIterator<AAirplane> It(World); It; ++It)
 		{
 			if (const UAttitudeControlComponent* AC = It->FindComponentByClass<UAttitudeControlComponent>())
 			{
 				bAutopilot |= AC->IsAutopilotActive();
+				bLockstep  |= AC->IsLockstepEnabled();
 			}
 		}
 
@@ -280,6 +479,7 @@ FString UTestSessionSubsystem::HandleRequest(const FString& RequestJson)
 		R->SetStringField(TEXT("session_id"), SessionId);
 		R->SetStringField(TEXT("mode"), EnumName(GM->CurrentSimulatorMode));
 		R->SetBoolField(TEXT("autopilot_active"), bAutopilot);
+		R->SetBoolField(TEXT("lockstep_active"), bLockstep);
 		R->SetBoolField(TEXT("fixed_step_active"), bFixedStepActive);
 		R->SetNumberField(TEXT("fixed_step_s"), bFixedStepActive ? FApp::GetFixedDeltaTime() : 0.0);
 		R->SetNumberField(TEXT("physics_cap_per_frame_s"), GetPhysicsCapPerFrame());
@@ -292,16 +492,21 @@ FString UTestSessionSubsystem::HandleRequest(const FString& RequestJson)
 
 		FString Reason;
 		Req->TryGetStringField(TEXT("reason"), Reason);
+		if (Reason.IsEmpty()) Reason = TEXT("stop");
 		const FString StoppedId = SessionId;
-		SetPendingStopReason(FString::Printf(TEXT("bench:%s"), Reason.IsEmpty() ? TEXT("stop") : *Reason));
 
-		if (AUAVSimulatorPlayerController* PC = GetSimPlayerController(World))
+		if (bPumpingWhileWaiting)
 		{
-			PC->StopSimulationAndShowMenu();
+			// Ми всередині тіку автопілота: знищувати літак зараз не можна.
+			for (TActorIterator<AAirplane> It(World); It; ++It)
+			{
+				if (UAttitudeControlComponent* AC = It->FindComponentByClass<UAttitudeControlComponent>()) AC->ReleaseLockstep();
+			}
+			RequestStop(Reason);
 		}
 		else
 		{
-			GM->StopSimulation();
+			StopNow(Reason);
 		}
 
 		TSharedRef<FJsonObject> R = MakeReply(true);
@@ -411,6 +616,24 @@ void UTestSessionSubsystem::NotifySimulationStarted()
 		PendingPidOverrides.Reset();
 	}
 
+	DeferredStopReason.Reset();
+	if (PendingLockstep.IsValid())
+	{
+		double Latency = 0.0, Timeout = 60.0;
+		PendingLockstep->TryGetNumberField(TEXT("latency_s"), Latency);
+		PendingLockstep->TryGetNumberField(TEXT("timeout_s"), Timeout);
+		for (TActorIterator<AAirplane> It(World); It; ++It)
+		{
+			UAttitudeControlComponent* AC = It->FindComponentByClass<UAttitudeControlComponent>();
+			if (!AC || !AC->IsAutopilotActive()) continue;
+			if (!AC->EnableLockstep(static_cast<float>(Latency), static_cast<float>(Timeout)))
+			{
+				UE_LOG(LogUAV, Error, TEXT("TestSessionSubsystem: покроковий режим не ввімкнено — на %s немає активної шини сенсорів"), *It->GetName());
+			}
+		}
+		PendingLockstep.Reset();
+	}
+
 	SessionManifest = BuildManifest();
 	BindCollisionEvents();
 
@@ -446,6 +669,7 @@ void UTestSessionSubsystem::NotifySimulationStopped()
 	PendingStopReason.Reset();
 	SessionManifest.Reset();
 	SetFixedStep(0.0); // меню / вільний політ після тесту — знову в реальному часі
+	RestoreSessionOverrides();
 }
 
 double UTestSessionSubsystem::GetPhysicsCapPerFrame()
@@ -606,6 +830,9 @@ TSharedRef<FJsonObject> UTestSessionSubsystem::BuildManifest() const
 		Sim->SetStringField(TEXT("onboard_camera_mode"), EnumName(GM->OnboardCameraMode));
 		Sim->SetStringField(TEXT("tracker_class"), GM->TrackerAirplaneClass ? GM->TrackerAirplaneClass->GetName() : FString());
 		Sim->SetStringField(TEXT("target_class"), GM->TargetAirplaneClass ? GM->TargetAirplaneClass->GetName() : FString());
+		// Фактичні класи — в "aircraft" (за тегами); тут видно, чи замінено записаний клас цілі.
+		Sim->SetStringField(TEXT("recorded_target_class"), GM->GetRecordedTargetClassPath());
+		Sim->SetBoolField(TEXT("override_recorded_target_class"), GM->bOverrideRecordedTargetClass);
 		M->SetObjectField(TEXT("simulation"), Sim);
 	}
 
@@ -650,6 +877,13 @@ TSharedRef<FJsonObject> UTestSessionSubsystem::BuildManifest() const
 			}
 		}
 		M->SetObjectField(TEXT("menu_settings"), Settings);
+	}
+
+	// Фактичний стан середовища зі світу: menu_settings.environment — це слот меню, і за
+	// програмно заданих умов він від світу відрізняється.
+	if (const UTestConditionsSubsystem* Conditions = World->GetSubsystem<UTestConditionsSubsystem>())
+	{
+		M->SetObjectField(TEXT("environment"), Conditions->DescribeActual());
 	}
 
 	// ── Сенсори (фактично застосовані прапорці) + оточення ───────────────────
@@ -742,6 +976,8 @@ TSharedRef<FJsonObject> UTestSessionSubsystem::BuildManifest() const
 			TSharedRef<FJsonObject> AP = MakeShared<FJsonObject>();
 			AP->SetBoolField(TEXT("active"), AC->IsAutopilotActive());
 			AP->SetStringField(TEXT("command_endpoint"), AC->CommandEndpoint);
+			AP->SetBoolField(TEXT("lockstep"), AC->IsLockstepEnabled());
+			AP->SetNumberField(TEXT("lockstep_latency_s"), AC->IsLockstepEnabled() ? AC->GetLockstepLatency() : 0.0);
 			AP->SetStringField(TEXT("note"), TEXT("Inner loop: roll/pitch angle PID (rad -> aileron/elevator [-1,1]), yaw-rate PID (rad/s -> rudder). Thrust is passed through as absolute throttle [0,1]."));
 			AP->SetObjectField(TEXT("roll_pid"),     StructToJson(FPidController::StaticStruct(), &AC->RollPid));
 			AP->SetObjectField(TEXT("pitch_pid"),    StructToJson(FPidController::StaticStruct(), &AC->PitchPid));

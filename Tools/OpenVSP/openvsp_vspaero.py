@@ -4,6 +4,8 @@ import os
 
 import openvsp as vsp
 import unreal
+# airfoilprep лежить у проєкті й може бути не встановлений у Python редактора.
+sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "PyInstall"))
 from airfoilprep import Airfoil
 from airfoilprep import Polar
 

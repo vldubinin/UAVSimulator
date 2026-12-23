@@ -1,6 +1,9 @@
 #include "AttitudeControlComponent.h"
 #include "UAVSimulator/UAVSimulator.h"
 #include "UAVSimulator/Components/FlightDynamicsComponent.h"
+#include "UAVSimulator/Components/SensorBusComponent.h"
+#include "UAVSimulator/Components/UAVCameraComponent.h"
+#include "UAVSimulator/Subsystem/TestSessionSubsystem.h"
 #include "Components/StaticMeshComponent.h"
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonSerializer.h"
@@ -117,6 +120,11 @@ void UAttitudeControlComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 	if (!ZmqState || !FlightDynamics) return;
 
 	PollCommands();
+	if (bLockstep)
+	{
+		WaitForStepDone();
+		ApplyDueCommands();
+	}
 	ComputeCommands(DeltaTime);
 }
 
@@ -131,46 +139,137 @@ void UAttitudeControlComponent::PollCommands()
 			// корисного навантаження. Каст напряму в C-рядок (без явної довжини) читав би пам'ять
 			// за межами повідомлення, доки випадково не натрапить на нульовий байт деінде в купі.
 			const FUTF8ToTCHAR Converter(static_cast<const char*>(Msg.data()), static_cast<int32>(Msg.size()));
-			const FString Json(Converter.Length(), Converter.Get());
-
-			TSharedPtr<FJsonObject> Obj;
-			TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Json);
-			if (!FJsonSerializer::Deserialize(Reader, Obj) || !Obj.IsValid())
-			{
-				UE_LOG(LogUAV, Warning, TEXT("AttitudeControlComponent: не вдалося розпарсити вхідний JSON: %s"), *Json);
-				continue;
-			}
-
-			FString CommandType;
-			if (!Obj->TryGetStringField(TEXT("command_type"), CommandType))
-			{
-				UE_LOG(LogUAV, Warning, TEXT("AttitudeControlComponent: у вхідному повідомленні відсутнє поле command_type: %s"), *Json);
-				continue;
-			}
-
-			if (CommandType == TEXT("SET_ATTITUDE_TARGET"))
-			{
-				TargetRoll    = (float)Obj->GetNumberField(TEXT("roll"));
-				TargetPitch   = (float)Obj->GetNumberField(TEXT("pitch"));
-				TargetYawRate = (float)Obj->GetNumberField(TEXT("yaw_rate"));
-				TargetThrust  = (float)Obj->GetNumberField(TEXT("thrust"));
-				LastCommandWorldTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
-				++ReceivedCommandCount;
-
-				UE_LOG(LogUAV, Log,
-					TEXT("AttitudeControlComponent: вхідний сигнал SET_ATTITUDE_TARGET — roll=%.1f° pitch=%.1f° yaw_rate=%.1f°/s thrust=%.2f"),
-					FMath::RadiansToDegrees(TargetRoll), FMath::RadiansToDegrees(TargetPitch),
-					FMath::RadiansToDegrees(TargetYawRate), TargetThrust);
-			}
-			else
-			{
-				UE_LOG(LogUAV, Warning, TEXT("AttitudeControlComponent: невідомий command_type '%s'"), *CommandType);
-			}
+			HandleMessage(FString(Converter.Length(), Converter.Get()));
 		}
 	}
 	catch (const zmq::error_t&)
 	{
 		// EAGAIN очікуваний, коли в черзі немає повідомлень — ігноруємо
+	}
+}
+
+void UAttitudeControlComponent::HandleMessage(const FString& Json)
+{
+	TSharedPtr<FJsonObject> Obj;
+	TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Json);
+	if (!FJsonSerializer::Deserialize(Reader, Obj) || !Obj.IsValid())
+	{
+		UE_LOG(LogUAV, Warning, TEXT("AttitudeControlComponent: не вдалося розпарсити вхідний JSON: %s"), *Json);
+		return;
+	}
+
+	FString CommandType;
+	if (!Obj->TryGetStringField(TEXT("command_type"), CommandType))
+	{
+		UE_LOG(LogUAV, Warning, TEXT("AttitudeControlComponent: у вхідному повідомленні відсутнє поле command_type: %s"), *Json);
+		return;
+	}
+
+	if (CommandType == TEXT("SET_ATTITUDE_TARGET"))
+	{
+		double ObsTime = 0.0;
+		if (bLockstep && Obj->TryGetNumberField(TEXT("obs_time"), ObsTime))
+		{
+			DelayedCommands.Emplace(ObsTime + LockstepLatency, Obj);
+		}
+		else
+		{
+			ApplySetpoint(*Obj);
+		}
+	}
+	else if (CommandType == TEXT("STEP_DONE"))
+	{
+		double Seq = 0.0;
+		if (Obj->TryGetNumberField(TEXT("seq"), Seq)) AckedSeq = FMath::Max(AckedSeq, static_cast<int64>(Seq));
+	}
+	else
+	{
+		UE_LOG(LogUAV, Warning, TEXT("AttitudeControlComponent: невідомий command_type '%s'"), *CommandType);
+	}
+}
+
+void UAttitudeControlComponent::ApplySetpoint(const FJsonObject& Command)
+{
+	TargetRoll    = (float)Command.GetNumberField(TEXT("roll"));
+	TargetPitch   = (float)Command.GetNumberField(TEXT("pitch"));
+	TargetYawRate = (float)Command.GetNumberField(TEXT("yaw_rate"));
+	TargetThrust  = (float)Command.GetNumberField(TEXT("thrust"));
+	LastCommandWorldTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	++ReceivedCommandCount;
+
+	UE_LOG(LogUAV, Log,
+		TEXT("AttitudeControlComponent: вхідний сигнал SET_ATTITUDE_TARGET — roll=%.1f° pitch=%.1f° yaw_rate=%.1f°/s thrust=%.2f"),
+		FMath::RadiansToDegrees(TargetRoll), FMath::RadiansToDegrees(TargetPitch),
+		FMath::RadiansToDegrees(TargetYawRate), TargetThrust);
+}
+
+bool UAttitudeControlComponent::EnableLockstep(float LatencySeconds, float TimeoutSeconds)
+{
+	USensorBusComponent* Bus = GetOwner()->FindComponentByClass<USensorBusComponent>();
+	if (!ZmqState || !Bus || !Bus->IsComponentTickEnabled()) return false;
+
+	// Порядок у межах кадру: автопілот (чекає на відповідь за минулий кадр) -> камера -> шина.
+	Bus->AddTickPrerequisiteComponent(this);
+	if (UUAVCameraComponent* Camera = GetOwner()->FindComponentByClass<UUAVCameraComponent>())
+	{
+		Bus->AddTickPrerequisiteComponent(Camera);
+		Camera->SetSimTimeCapture(true);
+	}
+	LockstepBus     = Bus;
+	LockstepLatency = FMath::Max(0.f, LatencySeconds);
+	LockstepTimeout = FMath::Max(1.f, TimeoutSeconds);
+	AckedSeq        = Bus->GetLastPacketSeq();
+	DelayedCommands.Reset();
+	bLockstep       = true;
+	return true;
+}
+
+void UAttitudeControlComponent::WaitForStepDone()
+{
+	USensorBusComponent* Bus = LockstepBus.Get();
+	UTestSessionSubsystem* Session = GetWorld()->GetSubsystem<UTestSessionSubsystem>();
+	if (!Bus || !Session) return;
+
+	const double Began = FPlatformTime::Seconds();
+	double LastResend  = Began;
+	while (bLockstep && AckedSeq < Bus->GetLastPacketSeq())
+	{
+		zmq::pollitem_t Item{ static_cast<void*>(ZmqState->Socket), 0, ZMQ_POLLIN, 0 };
+		try
+		{
+			zmq::poll(&Item, 1, 5);
+		}
+		catch (const zmq::error_t&)
+		{
+			// перервано сигналом — повторюємо
+		}
+		PollCommands();
+		Session->PumpControlWhileWaiting();
+
+		const double Now = FPlatformTime::Seconds();
+		// Пакет міг не дійти: стенд ще не під'єднався до PUB-сокета або черга шини (HWM) була
+		// повна. Повторюємо, доки немає підтвердження; повтори стенд розпізнає за seq.
+		if (Now - LastResend > 0.1)
+		{
+			LastResend = Now;
+			Bus->ResendLastPacket();
+		}
+		if (Now - Began > LockstepTimeout)
+		{
+			UE_LOG(LogUAV, Error, TEXT("AttitudeControlComponent: алгоритм не відповів за %.0f с — завершую сесію"), LockstepTimeout);
+			ReleaseLockstep();
+			Session->RequestStop(TEXT("lockstep_timeout"));
+		}
+	}
+}
+
+void UAttitudeControlComponent::ApplyDueCommands()
+{
+	const double Now = GetWorld()->GetTimeSeconds();
+	while (DelayedCommands.Num() > 0 && DelayedCommands[0].Key <= Now + 1.0e-4)
+	{
+		ApplySetpoint(*DelayedCommands[0].Value);
+		DelayedCommands.RemoveAt(0);
 	}
 }
 

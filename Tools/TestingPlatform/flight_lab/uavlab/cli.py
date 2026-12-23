@@ -4,6 +4,8 @@ uavlab analyze <sessions/<id>> [--no-llm] [--model claude-opus-5-5]
 uavlab improve <algo.py> -c test.yaml [--max-iterations N] [--max-cost USD] [--allow params,code,autopilot_pid] [--approve]
 uavlab improve --resume <improve/<run_id>> [--max-iterations N] [--max-cost USD] [--approve]
 uavlab apply <improve/<run_id>>
+uavlab series <series.yaml> [--report]
+uavlab aircraft
 """
 
 from __future__ import annotations
@@ -45,12 +47,20 @@ def main(argv=None) -> int:
     im.add_argument("--config", "-c")
     im.add_argument("--max-iterations", type=int)
     im.add_argument("--max-cost", type=float, help="бюджет, $ (оцінка за токенами)")
+    im.add_argument("--method", choices=["llm", "optuna", "hybrid"], help="хто змінює версії (improve.method)")
+    im.add_argument("--max-flights", type=int, help="межа прогонів разом із базовим, однакова для всіх методів")
     im.add_argument("--allow", help="що можна змінювати: params,code,autopilot_pid")
     im.add_argument("--approve", action="store_true", help="підтверджувати кожну правку перед тестом")
     im.add_argument("--no-iteration-analysis", action="store_true",
                     help="не робити повний LLM-аналіз кожної версії (дешевше; агент бачить лише метрики)")
     im.add_argument("--map", action="store_true",
                     help="жива карта на кожному тесті циклу (закривається сама після тесту)")
+
+    se = sub.add_parser("series", help="пакетний запуск серії тестів і зведена таблиця")
+    se.add_argument("series", help="YAML-опис серії (формат — uavlab/series.py)")
+    se.add_argument("--report", action="store_true", help="лише перерахувати таблицю, без запусків")
+
+    sub.add_parser("aircraft", help="перелік літаків, доступних у запущеному Unreal")
 
     ap = sub.add_parser("apply", help="перенести найкращу версію improve в оригінальні файли")
     ap.add_argument("run_dir")
@@ -66,6 +76,10 @@ def main(argv=None) -> int:
             ic["max_iterations"] = args.max_iterations
         if args.max_cost is not None:
             ic["max_cost_usd"] = args.max_cost
+        if args.method:
+            ic["method"] = args.method
+        if args.max_flights is not None:
+            ic["max_flights"] = args.max_flights
         if args.allow:
             ic["allow"] = [a.strip() for a in args.allow.split(",") if a.strip()]
         if args.approve:
@@ -87,6 +101,27 @@ def main(argv=None) -> int:
             cfg["start"] = "auto"  # цикл перезапускає тести сам
         cfg["improve"].update(ic)
         run_improve(args.controller, cfg)
+        return 0
+
+    if args.cmd == "series":
+        from .series import Series
+
+        series = Series(args.series)
+        print(series.report() if args.report else series.run())
+        return 0
+
+    if args.cmd == "aircraft":
+        import zmq
+        from .config import DEFAULTS
+        from .transport import SessionClient
+
+        ep = DEFAULTS["endpoints"]
+        session = SessionClient(zmq.Context.instance(), ep["control"], ep["events"])
+        try:
+            resp = session.request("LIST_AIRCRAFT")
+        finally:
+            session.close()
+        print("\n".join(resp.get("aircraft") or [f"помилка: {resp.get('error')}"]))
         return 0
 
     if args.cmd == "apply":

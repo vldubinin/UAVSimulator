@@ -54,6 +54,7 @@ AAirplane::AAirplane()
 
 	// Ground truth для стенда льотних випробувань — UActorComponent, тож кореня не потребує.
 	FlightTruth = CreateDefaultSubobject<UFlightTruthComponent>(TEXT("FlightTruth"));
+	Imu         = CreateDefaultSubobject<UImuComponent>(TEXT("Imu"));
 
 	// CameraComp не є CDO — створюється динамічно в RefreshConfigurations, коли камера увімкнена.
 }
@@ -317,6 +318,9 @@ void AAirplane::RefreshSensorSettings()
 
 	if (UAttitudeIndicatorComponent* C = FindComponentByClass<UAttitudeIndicatorComponent>())
 		C->bSensorEnabled = bSensorsActive && Subsystem->bEnableSensorAttitudeIndicator;
+
+	if (Imu)
+		Imu->bSensorEnabled = bSensorsActive && Subsystem->bEnableSensorAttitudeIndicator;
 
 	if (UCameraInclinationComponent* C = FindComponentByClass<UCameraInclinationComponent>())
 		C->bSensorEnabled = bSensorsActive && Subsystem->bEnableSensorCameraInclination;

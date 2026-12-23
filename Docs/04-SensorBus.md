@@ -92,6 +92,13 @@ for i, s in enumerate(envelope["sensors"], start=1):
 | `UCustomSurroundingsScannerComponent` | `custom_objects` | `UActorComponent` | Об'єкти з JSON-джерела — див. [05-SurroundingsScanners.md](05-SurroundingsScanners.md) |
 | `UFlightTruthComponent` | `flight_truth` | `UActorComponent` (CDO на `AAirplane`) | Ground truth для стенда льотних випробувань: geo-позиція, ENU-швидкість, курс, орієнтація, кутові швидкості, airspeed/AoA/ковзання/перевантаження, газ/тяга, уставка + вихід PID автопілота, вік останньої команди, вітер/РЕБ. Без чекбокса в меню (`bEnableSensorFlightTruth`); на `AutoTracker` — завжди. Формат — [14-Flight-Test-Lab.md](14-Flight-Test-Lab.md) |
 
+### `imu` — `UImuComponent`
+
+`{"gyro_dps": {"p","q","r"}, "accel_mps2": {"x","y","z"}}`, осі літака: x — вперед, y — праворуч, z — вниз.
+p > 0 — крен на праве крило, q > 0 — ніс угору, r > 0 — ніс праворуч. Акселерометр показує питому силу
+(a − g). Вмикається разом з `attitude_indicator`. Кутові швидкості в `attitude_indicator` — у світових осях
+Unreal, їхні знаки за креном і тангажем протилежні. Похибки сенсорів — `Docs/14-Flight-Test-Lab.md`.
+
 ### Спільні деталі сенсорів
 
 - Прості сенсори мають `TickComponent`, що при `!bSensorEnabled` одразу виходить;

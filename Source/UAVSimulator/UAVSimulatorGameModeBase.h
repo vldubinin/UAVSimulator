@@ -9,6 +9,7 @@
 #include "UAVSimulatorGameModeBase.generated.h"
 
 class AAirplane;
+class UFlightScenarioSave;
 
 UCLASS()
 class UAVSIMULATOR_API AUAVSimulatorGameModeBase : public AGameModeBase
@@ -26,6 +27,14 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Simulator")
 	TSubclassOf<AAirplane> TrackerAirplaneClass;
+
+	/** Режими відтворення: false (за замовчуванням) — ціль має той клас літака, яким траєкторію
+	 *  записано; true — свідома заміна на TargetAirplaneClass. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Simulator")
+	bool bOverrideRecordedTargetClass = false;
+
+	/** Клас цілі явно задав стенд: якщо записаний у сценарії інший, старт — помилка, а не тиха заміна. */
+	bool bTargetClassRequestedByBench = false;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Simulator")
 	FString ScenarioSlotName = TEXT("TargetScenario_1");
@@ -129,7 +138,30 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "Simulator")
 	bool bSimulationStarted = false;
 
+	/** Чому останній StartSimulation() не стартував; порожньо — стартував. */
+	const FString& GetLastStartError() const { return LastStartError; }
+
+	/** Клас літака, записаний у сценарії поточної сесії (порожньо — не відтворення або старий запис). */
+	const FString& GetRecordedTargetClassPath() const { return RecordedTargetClassPath; }
+
+	/** Звідки стартує апарат у поточному режимі: перший кадр запису (режими відтворення),
+	 *  точка старту з умов стенда або PlayerStart. false — сценарій не завантажився. */
+	bool GetPlannedStartTransform(FTransform& OutTransform, FString& OutError) const;
+
 private:
-	/** Спавн/опанування акторів для CurrentSimulatorMode (тіло колишнього StartSimulation). */
-	void StartSimulationImpl();
+	/** Спавн/опанування акторів для CurrentSimulatorMode. false — старт неможливий (LastStartError),
+	 *  причому жодного актора ще не заспавнено. */
+	bool StartSimulationImpl();
+
+	bool FailStart(const FString& Reason);
+
+	bool IsPlaybackMode() const;
+
+	UFlightScenarioSave* LoadScenario(FString& OutError) const;
+
+	/** Клас цілі для відтворення: записаний у сценарії або заміна (bOverrideRecordedTargetClass). */
+	TSubclassOf<AAirplane> ResolvePlaybackTargetClass(const UFlightScenarioSave& Scenario, FString& OutError) const;
+
+	FString LastStartError;
+	FString RecordedTargetClassPath;
 };

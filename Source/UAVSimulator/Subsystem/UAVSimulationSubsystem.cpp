@@ -1,6 +1,7 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 #include "UAVSimulationSubsystem.h"
+#include "UAVSimulator/Actor/EWZoneActor.h"
 #include "UAVSimulator/Actor/WindActor.h"
 
 void UUAVSimulationSubsystem::SetVisualSettings(bool bInPlayer, bool bInTarget)
@@ -64,5 +65,21 @@ FVector UUAVSimulationSubsystem::GetWindVelocityAtLocation(const FVector& WorldL
 		if (AWindActor* Wind = WindPtr.Get())
 			TotalWind += Wind->GetWindVelocityAtLocation(WorldLocation);
 	}
-	return TotalWind;
+	return TotalWind + Turbulence.Sample(WorldLocation);
+}
+
+void UUAVSimulationSubsystem::SetTurbulence(const FDrydenTurbulence& InTurbulence)
+{
+	Turbulence = InTurbulence;
+	Turbulence.Rebuild();
+}
+
+float UUAVSimulationSubsystem::GetEWIntensityAtLocation(const FVector& WorldLocation) const
+{
+	float Intensity = 0.0f;
+	for (const TWeakObjectPtr<AEWZoneActor>& Zone : EWZones)
+	{
+		if (Zone.IsValid()) Intensity = FMath::Max(Intensity, Zone->GetInterferenceIntensity(WorldLocation));
+	}
+	return Intensity;
 }

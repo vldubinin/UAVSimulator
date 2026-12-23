@@ -1,5 +1,6 @@
 #include "AttitudeIndicatorComponent.h"
 #include "GameFramework/Actor.h"
+#include "UAVSimulator/Subsystem/UAVSimulationSubsystem.h"
 #include "Components/StaticMeshComponent.h"
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonSerializer.h"
@@ -36,6 +37,18 @@ void UAttitudeIndicatorComponent::TickComponent(float DeltaTime, ELevelTick Tick
 	else
 	{
 		LatestAngularRateDps = FVector::ZeroVector;
+	}
+
+	if (const UUAVSimulationSubsystem* Subsystem = GetWorld()->GetSubsystem<UUAVSimulationSubsystem>())
+	{
+		const FSensorErrorSettings& E = Subsystem->SensorErrors;
+		AngleErrors.Prepare(E.Seed, TEXT("attitude"));
+		RateErrors.Prepare(E.Seed, TEXT("attitude_rates"));
+		const FVector Angle = AngleErrors.NoiseAndBias(E.AttitudeNoiseDeg, E.AttitudeBiasDeg);
+		LatestRollDeg  += Angle.X;
+		LatestPitchDeg += Angle.Y;
+		LatestYawDeg    = FRotator::NormalizeAxis(LatestYawDeg + Angle.Z);
+		LatestAngularRateDps += RateErrors.NoiseAndBias(E.GyroNoiseDps, E.GyroBiasDps);
 	}
 
 	LatestTimestamp = GetWorld()->GetTimeSeconds();

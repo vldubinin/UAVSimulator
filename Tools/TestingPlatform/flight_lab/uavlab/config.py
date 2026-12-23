@@ -15,6 +15,20 @@ DEFAULTS: dict[str, Any] = {
     "start": "auto",                 # auto — стенд сам шле START; wait — чекати Start у меню Unreal
     "mode": "AutoTrack",             # ESimulatorMode для start: auto (AutoTrack | PlaybackAndAutoTrack)
     "scenario_slot": None,           # слот записаної траєкторії цілі (PlaybackAndAutoTrack)
+    # Літаки (імена — `uavlab aircraft`); None — вибрані в меню. Для відтворюваної цілі за замовчуванням
+    # діє клас, яким траєкторію записано; замінити його можна лише з override_recorded_target_class: true.
+    "aircraft": {"tracker": None, "target": None, "override_recorded_target_class": False,
+                 "target_spawn_offset_m": None},
+    # Умови середовища на час сесії; {} — налаштування меню. Після сесії меню відновлюється. Ключі:
+    # solar_time, time_speed, clouds {coverage, density, speed}, rain_intensity, fog_intensity,
+    # street_lights_brightness, wind [...], ew_zones [...], start {latitude, longitude, altitude, heading_deg},
+    # turbulence {level: none|light|moderate або sigma_mps, length_scale_m, seed} — модель Драйдена,
+    # sensor_errors {seed, gps {horizontal_m, vertical_m, correlation_s, ew_shift_m, ew_loss_intensity},
+    #   altimeter {noise_m, bias_m}, attitude {noise_deg, bias_deg}, gyro {noise_dps, bias_dps},
+    #   accelerometer {noise_mps2, bias_mps2}} — нулі означають ідеальні сенсори.
+    "conditions": {},
+    # Дочекатися тайлів Cesium у точці старту до спавну літака.
+    "wait_for_tiles": {"enabled": False, "timeout_s": 180.0},
     "control_rate_hz": 20.0,         # частота виклику step(); Controller.rate_hz має пріоритет
     "use_truth": True,
     # Синхронізація часу стенда і симулятора (Docs/14 «Синхронізація часу»):
@@ -24,6 +38,11 @@ DEFAULTS: dict[str, Any] = {
         # 16 × 0.0013 = 0.0208 с), тоді час світу = час фізики. 0 / null — реальний час (фізика відстає
         # від годинника при низькому FPS).
         "fixed_step_s": 0.02,
+        # Покроковий режим: симуляція чекає, доки алгоритм обробить кожен пакет шини, а команда діє через
+        # latency_s часу симуляції від часу своїх даних. Затримка алгоритму тоді задана явно й однакова на
+        # будь-якому комп'ютері. Потребує fixed_step_s > 0 і start: auto. timeout_s — реальний час, після
+        # якого Unreal вважає алгоритм завислим.
+        "lockstep": {"enabled": False, "latency_s": 0.1, "timeout_s": 120.0},
         # Підміняти time.monotonic/time/perf_counter у модулях алгоритму на час симуляції (uavlab.simclock).
         "sim_clock": True,
         # Мінімально допустиме відношення «час фізики / час світу» (метрика time_sync); нижче — прогін
@@ -74,6 +93,18 @@ DEFAULTS: dict[str, Any] = {
     "acceptance": [],
     "improve": {
         "runs_dir": "improve",
+        # llm — код і параметри змінює лише ВММ; optuna — лише підбір коефіцієнтів; hybrid — спершу підбір,
+        # ВММ підключається, коли він не дав результату, а після прийнятої правки коду — короткий повторний підбір.
+        "method": "llm",
+        "tuner": {
+            "space": {},                   # {"autopilot_pid.roll.kp": {low, high[, log]}, "controller_params.x": {choices}}
+            "budget": 12,                  # прогонів першого підбору
+            "retune_budget": 4,            # прогонів після прийнятої правки коду
+            "patience": 6,                 # стільки прогонів поспіль без нової найкращої версії — підбір зупиняється
+            "startup": 4,                  # перші випадкові точки до моделі TPE
+            "seed": 1,
+        },
+        "max_flights": None,               # спільна межа прогонів (з базовим) для всіх методів; None — без межі
         "max_iterations": 5,
         "max_cost_usd": 5.0,               # оцінка за токенами (аналіз + агент)
         "allow": ["params", "code", "autopilot_pid"],

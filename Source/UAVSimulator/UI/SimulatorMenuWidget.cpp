@@ -63,6 +63,7 @@ void USimulatorMenuWidget::OnStartSimulationClicked()
 	if (!GM) return;
 
 	GM->StartSimulation();
+	if (!GM->bSimulationStarted) return; // причина вже на екрані; меню лишаємо відкритим
 	ButtonStartSimulation->SetIsEnabled(false);
 
 	if (AUAVSimulatorPlayerController* PC = Cast<AUAVSimulatorPlayerController>(GetOwningPlayer()))

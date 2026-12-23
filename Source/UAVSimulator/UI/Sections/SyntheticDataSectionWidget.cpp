@@ -7,6 +7,7 @@
 #include "Components/Button.h"
 #include "Components/CheckBox.h"
 #include "Components/EditableTextBox.h"
+#include "Components/SpinBox.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/Paths.h"
 #include "UAVSimulator/Save/SyntheticDataSettingsSave.h"
@@ -33,6 +34,10 @@ void USyntheticDataSectionWidget::NativeConstruct()
 		RunMarkerDatasetBtn->OnClicked.AddDynamic(this, &USyntheticDataSectionWidget::OnRunMarkerDatasetClicked);
 	if (MarkerDatasetPathTextBox)
 		MarkerDatasetPathTextBox->OnTextCommitted.AddDynamic(this, &USyntheticDataSectionWidget::OnMarkerDatasetPathCommitted);
+	if (CheckBoxMarkerCameraRoll)
+		CheckBoxMarkerCameraRoll->OnCheckStateChanged.AddDynamic(this, &USyntheticDataSectionWidget::OnMarkerCameraRollToggled);
+	if (SpinBoxMarkerCameraRoll)
+		SpinBoxMarkerCameraRoll->OnValueCommitted.AddDynamic(this, &USyntheticDataSectionWidget::OnMarkerCameraRollCommitted);
 }
 
 void USyntheticDataSectionWidget::OnSectionActivated_Implementation()
@@ -59,10 +64,14 @@ void USyntheticDataSectionWidget::SyncFromActors()
 		SceneObjectExportPathTextBox->SetText(FText::FromString(Actor->OutputJsonPath));
 	}
 
-	if (MarkerDatasetPathTextBox)
+	if (AYoloMarkerDatasetActor* Actor = GetMarkerDatasetActor())
 	{
-		if (AYoloMarkerDatasetActor* Actor = GetMarkerDatasetActor())
+		if (MarkerDatasetPathTextBox)
 			MarkerDatasetPathTextBox->SetText(FText::FromString(Actor->OutputRootDir));
+		if (CheckBoxMarkerCameraRoll)
+			CheckBoxMarkerCameraRoll->SetIsChecked(Actor->bRandomizeCameraRoll);
+		if (SpinBoxMarkerCameraRoll)
+			SpinBoxMarkerCameraRoll->SetValue(Actor->MaxCameraRollDeg);
 	}
 }
 
@@ -104,6 +113,20 @@ void USyntheticDataSectionWidget::OnMarkerDatasetPathCommitted(const FText& Text
 	{
 		Actor->OutputRootDir = Text.ToString();
 	}
+	SaveCurrentSettings();
+}
+
+void USyntheticDataSectionWidget::OnMarkerCameraRollToggled(bool bIsChecked)
+{
+	if (AYoloMarkerDatasetActor* Actor = GetMarkerDatasetActor())
+		Actor->bRandomizeCameraRoll = bIsChecked;
+	SaveCurrentSettings();
+}
+
+void USyntheticDataSectionWidget::OnMarkerCameraRollCommitted(float Value, ETextCommit::Type /*CommitType*/)
+{
+	if (AYoloMarkerDatasetActor* Actor = GetMarkerDatasetActor())
+		Actor->MaxCameraRollDeg = FMath::Clamp(Value, 0.0f, 90.0f);
 	SaveCurrentSettings();
 }
 
@@ -232,6 +255,8 @@ void USyntheticDataSectionWidget::LoadAndApplySavedSettings()
 	{
 		if (!Save->MarkerDatasetBasePath.IsEmpty())
 			Actor->OutputRootDir = Save->MarkerDatasetBasePath;
+		Actor->bRandomizeCameraRoll = Save->bMarkerRandomizeCameraRoll;
+		Actor->MaxCameraRollDeg     = Save->MarkerMaxCameraRollDeg;
 	}
 
 	if (AUAVSimulatorGameModeBase* GM = GetGameMode())
@@ -263,7 +288,9 @@ void USyntheticDataSectionWidget::SaveCurrentSettings()
 
 	if (AYoloMarkerDatasetActor* Actor = GetMarkerDatasetActor())
 	{
-		Save->MarkerDatasetBasePath = Actor->OutputRootDir;
+		Save->MarkerDatasetBasePath      = Actor->OutputRootDir;
+		Save->bMarkerRandomizeCameraRoll = Actor->bRandomizeCameraRoll;
+		Save->MarkerMaxCameraRollDeg     = Actor->MaxCameraRollDeg;
 	}
 
 	if (AUAVSimulatorGameModeBase* GM = GetGameMode())

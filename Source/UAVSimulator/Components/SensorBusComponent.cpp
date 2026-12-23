@@ -145,8 +145,9 @@ void USensorBusComponent::CollectAndSend()
 	if (Frames.IsEmpty()) return;
 
 	// ── 2. Побудувати JSON-конверт ────────────────────────────────────────────────
-	// {"timestamp": <bus_time>, "sensors": [{"topic": "...", "timestamp": <sensor_time>}, ...]}
+	// {"seq": <номер пакета>, "timestamp": <bus_time>, "sensors": [{"topic": "...", "timestamp": <sensor_time>}, ...]}
 	TSharedRef<FJsonObject> EnvelopeObj = MakeShared<FJsonObject>();
+	EnvelopeObj->SetNumberField(TEXT("seq"), static_cast<double>(++LastPacketSeq));
 	EnvelopeObj->SetNumberField(TEXT("timestamp"), GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0);
 
 	TArray<TSharedPtr<FJsonValue>> SensorEntries;
@@ -168,18 +169,30 @@ void USensorBusComponent::CollectAndSend()
 	// ── 3. Надіслати як одне атомарне ZMQ multipart-повідомлення ─────────────────────
 	// Частина 0:   JSON-конверт
 	// Частина 1..N: сирий payload кожного датчика (у тому самому порядку, що й масив "sensors" у конверті)
+	LastPacketParts.Reset();
+	LastPacketParts.Emplace(reinterpret_cast<const uint8*>(EnvelopeUtf8.Get()), EnvelopeUtf8.Length());
+	for (FSensorFrame& Frame : Frames)
+	{
+		LastPacketParts.Add(MoveTemp(Frame.Payload));
+	}
+	SendParts(LastPacketParts);
+}
+
+void USensorBusComponent::ResendLastPacket()
+{
+	if (LastPacketParts.Num() > 0) SendParts(LastPacketParts);
+}
+
+void USensorBusComponent::SendParts(const TArray<TArray<uint8>>& Parts)
+{
+	if (!ZmqState) return;
 	try
 	{
-		zmq::message_t EnvelopeMsg(EnvelopeUtf8.Get(), static_cast<size_t>(EnvelopeUtf8.Length()));
-		ZmqState->Socket.send(EnvelopeMsg, ZMQ_SNDMORE | ZMQ_DONTWAIT);
-
-		for (int32 i = 0; i < Frames.Num(); ++i)
+		for (int32 i = 0; i < Parts.Num(); ++i)
 		{
-			const FSensorFrame& Frame   = Frames[i];
-			const bool          bIsLast = (i == Frames.Num() - 1);
-			const int           Flags   = bIsLast ? ZMQ_DONTWAIT : (ZMQ_SNDMORE | ZMQ_DONTWAIT);
-			zmq::message_t PayloadMsg(Frame.Payload.GetData(), static_cast<size_t>(Frame.Payload.Num()));
-			ZmqState->Socket.send(PayloadMsg, Flags);
+			const int Flags = i == Parts.Num() - 1 ? ZMQ_DONTWAIT : (ZMQ_SNDMORE | ZMQ_DONTWAIT);
+			zmq::message_t Message(Parts[i].GetData(), static_cast<size_t>(Parts[i].Num()));
+			ZmqState->Socket.send(Message, Flags);
 		}
 	}
 	catch (const zmq::error_t&)

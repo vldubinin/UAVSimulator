@@ -10,8 +10,11 @@
 #include "UAVSimulator/Save/FlightScenarioSave.h"
 #include "UAVSimulator/Subsystem/UAVSimulationSubsystem.h"
 #include "UAVSimulator/Subsystem/TestSessionSubsystem.h"
+#include "UAVSimulator/Subsystem/TestConditionsSubsystem.h"
+#include "UAVSimulator/UAVSimulator.h"
 #include "Kismet/GameplayStatics.h"
 #include "GameFramework/PlayerStart.h"
+#include "Engine/Engine.h"
 
 void AUAVSimulatorGameModeBase::UpdateVisualSettings()
 {
@@ -133,7 +136,9 @@ void AUAVSimulatorGameModeBase::StartSimulation()
 {
 	if (bSimulationStarted) return;
 
-	StartSimulationImpl();
+	LastStartError.Reset();
+	RecordedTargetClassPath.Reset();
+	bSimulationStarted = StartSimulationImpl();
 
 	// session_start для стенда льотних випробувань — ПІСЛЯ спавну, щоб маніфест містив літаки.
 	if (bSimulationStarted)
@@ -145,9 +150,124 @@ void AUAVSimulatorGameModeBase::StartSimulation()
 	}
 }
 
-void AUAVSimulatorGameModeBase::StartSimulationImpl()
+bool AUAVSimulatorGameModeBase::FailStart(const FString& Reason)
 {
-	bSimulationStarted = true;
+	LastStartError = Reason;
+	UE_LOG(LogUAV, Error, TEXT("StartSimulation: %s"), *Reason);
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(INDEX_NONE, 10.0f, FColor::Red, Reason);
+	}
+	return false;
+}
+
+bool AUAVSimulatorGameModeBase::IsPlaybackMode() const
+{
+	return CurrentSimulatorMode == ESimulatorMode::Playback
+		|| CurrentSimulatorMode == ESimulatorMode::PlaybackAndTrack
+		|| CurrentSimulatorMode == ESimulatorMode::PlaybackAndAutoTrack;
+}
+
+UFlightScenarioSave* AUAVSimulatorGameModeBase::LoadScenario(FString& OutError) const
+{
+	UFlightScenarioSave* Scenario = Cast<UFlightScenarioSave>(
+		UGameplayStatics::LoadGameFromSlot(ScenarioSlotName, /*UserIndex=*/0));
+	if (!Scenario || Scenario->FlightFrames.Num() == 0)
+	{
+		OutError = FString::Printf(TEXT("recorded trajectory '%s' is missing or empty"), *ScenarioSlotName);
+		return nullptr;
+	}
+	return Scenario;
+}
+
+TSubclassOf<AAirplane> AUAVSimulatorGameModeBase::ResolvePlaybackTargetClass(const UFlightScenarioSave& Scenario, FString& OutError) const
+{
+	const FString& Recorded = Scenario.AirplaneClassPath;
+	if (!bOverrideRecordedTargetClass && !Recorded.IsEmpty())
+	{
+		// Записаний клас міг зникнути з проєкту. Мовчазна заміна зіпсувала б прогін, тому це помилка.
+		TSubclassOf<AAirplane> RecordedClass = LoadClass<AAirplane>(nullptr, *Recorded);
+		if (!RecordedClass)
+		{
+			OutError = FString::Printf(TEXT("aircraft '%s' recorded in '%s' is not in the project"), *Recorded, *ScenarioSlotName);
+		}
+		else if (bTargetClassRequestedByBench && RecordedClass != TargetAirplaneClass)
+		{
+			OutError = FString::Printf(TEXT("'%s' was recorded with %s, but target_class is %s; set override_recorded_target_class to replace it"),
+				*ScenarioSlotName, *RecordedClass->GetName(), *GetNameSafe(TargetAirplaneClass.Get()));
+			return nullptr;
+		}
+		return RecordedClass;
+	}
+
+	if (!bOverrideRecordedTargetClass)
+	{
+		UE_LOG(LogUAV, Warning, TEXT("StartSimulation: у записі '%s' немає класу літака — беру вибраний для цілі"), *ScenarioSlotName);
+	}
+	if (!TargetAirplaneClass)
+	{
+		OutError = TEXT("target aircraft is not selected");
+	}
+	return TargetAirplaneClass;
+}
+
+bool AUAVSimulatorGameModeBase::GetPlannedStartTransform(FTransform& OutTransform, FString& OutError) const
+{
+	if (IsPlaybackMode())
+	{
+		const UFlightScenarioSave* Scenario = LoadScenario(OutError);
+		if (!Scenario) return false;
+		const FFlightFrame& First = Scenario->FlightFrames[0];
+		OutTransform = FTransform(First.Rotation, First.Location);
+		return true;
+	}
+
+	if (const UTestConditionsSubsystem* Conditions = GetWorld()->GetSubsystem<UTestConditionsSubsystem>())
+	{
+		if (Conditions->GetStartOverride().IsSet())
+		{
+			OutTransform = Conditions->GetStartOverride().GetValue();
+			return true;
+		}
+	}
+
+	const AActor* PlayerStartActor = UGameplayStatics::GetActorOfClass(GetWorld(), APlayerStart::StaticClass());
+	OutTransform = PlayerStartActor ? PlayerStartActor->GetActorTransform() : FTransform::Identity;
+	return true;
+}
+
+bool AUAVSimulatorGameModeBase::StartSimulationImpl()
+{
+	const bool bPlayback   = IsPlaybackMode();
+	const bool bAutopilot  = CurrentSimulatorMode == ESimulatorMode::AutoTrack
+	                      || CurrentSimulatorMode == ESimulatorMode::PlaybackAndAutoTrack;
+	const bool bHasTracker = bAutopilot || CurrentSimulatorMode == ESimulatorMode::PlaybackAndTrack;
+
+	// — Усі перевірки до спавну: невдалий старт не лишає акторів ————————————————
+	FString Error;
+	FTransform StartTransform;
+	if (!GetPlannedStartTransform(StartTransform, Error))
+	{
+		return FailStart(Error);
+	}
+	if (bHasTracker && !TrackerAirplaneClass)
+	{
+		return FailStart(TEXT("tracker aircraft is not selected"));
+	}
+
+	TSubclassOf<AAirplane> TargetClass = TargetAirplaneClass;
+	if (bPlayback)
+	{
+		const UFlightScenarioSave* Scenario = LoadScenario(Error);
+		if (!Scenario) return FailStart(Error);
+		RecordedTargetClassPath = Scenario->AirplaneClassPath;
+		TargetClass = ResolvePlaybackTargetClass(*Scenario, Error);
+		if (!TargetClass) return FailStart(Error);
+	}
+	else if (!bHasTracker && !TargetClass) // RecordTarget / Free літають класом цілі
+	{
+		return FailStart(TEXT("target aircraft is not selected"));
+	}
 
 	// Повторно надсилаємо поточні налаштування (могли бути змінені через UI перед стартом).
 	if (UUAVSimulationSubsystem* Subsystem = GetWorld()->GetSubsystem<UUAVSimulationSubsystem>())
@@ -171,222 +291,73 @@ void AUAVSimulatorGameModeBase::StartSimulationImpl()
 		Subsystem->bEnableSensorCustomSurroundings = bEnableSensorCustomSurroundings;
 	}
 
-	AActor* PlayerStartActor = UGameplayStatics::GetActorOfClass(GetWorld(), APlayerStart::StaticClass());
-	FTransform SpawnTransform = PlayerStartActor
-		? PlayerStartActor->GetActorTransform()
-		: FTransform::Identity;
-
-	constexpr ESpawnActorCollisionHandlingMethod AlwaysSpawn = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-
-	if (CurrentSimulatorMode == ESimulatorMode::RecordTarget)
+	const auto BeginSpawn = [this](TSubclassOf<AAirplane> Class, const FTransform& Transform, const TCHAR* Tag)
 	{
-		if (!TargetAirplaneClass)
-		{
-			return;
-		}
+		AAirplane* Airplane = GetWorld()->SpawnActorDeferred<AAirplane>(
+			Class, Transform, nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+		if (Airplane) Airplane->Tags.Add(FName(Tag));
+		return Airplane;
+	};
 
-		AAirplane* TargetAirplane = GetWorld()->SpawnActorDeferred<AAirplane>(
-			TargetAirplaneClass, SpawnTransform, nullptr, nullptr, AlwaysSpawn);
-		if (!TargetAirplane) return;
-		TargetAirplane->Tags.Add(FName("Player"));
-		TargetAirplane->FinishSpawning(SpawnTransform);
+	// Відтворювану ціль зміщуємо вперед лише тоді, коли позаду летить трекер.
+	const FVector TargetOffset = bPlayback && bHasTracker
+		? StartTransform.Rotator().Vector() * TargetSpawnOffsetDistance
+		: FVector::ZeroVector;
+	const FTransform TargetTransform(StartTransform.GetRotation(), StartTransform.GetLocation() + TargetOffset);
 
-		UFlightRecorderComponent* Recorder = NewObject<UFlightRecorderComponent>(TargetAirplane);
-		Recorder->SaveSlotName = ScenarioSlotName;
-		Recorder->RegisterComponent();
-		Recorder->StartRecording();
+	AAirplane* Tracker = bHasTracker
+		? BeginSpawn(TrackerAirplaneClass, StartTransform, bAutopilot ? TEXT("AutoTracker") : TEXT("Player"))
+		: nullptr;
+	AAirplane* Target = bPlayback
+		? BeginSpawn(TargetClass, TargetTransform, TEXT("Target"))
+		: nullptr;
+	// RecordTarget / Free: єдиний літак, керований пілотом.
+	AAirplane* Pilot = !bPlayback && !bHasTracker
+		? BeginSpawn(TargetClass, StartTransform, TEXT("Player"))
+		: nullptr;
+
+	if (Tracker) Tracker->FinishSpawning(StartTransform);
+	if (Target)  Target->FinishSpawning(TargetTransform);
+	if (Pilot)   Pilot->FinishSpawning(StartTransform);
+
+	if (Target)
+	{
+		UFlightPlaybackComponent* Playback = NewObject<UFlightPlaybackComponent>(Target);
+		Playback->SaveSlotName   = ScenarioSlotName;
+		Playback->PlaybackOffset = TargetOffset;
+		Playback->RegisterComponent();
+		Playback->StartPlayback();
 	}
-	else if (CurrentSimulatorMode == ESimulatorMode::PlaybackAndTrack)
+
+	if (Tracker && bAutopilot)
 	{
-		if (!TargetAirplaneClass || !TrackerAirplaneClass)
-		{
-			return;
-		}
-
-		UFlightScenarioSave* LoadedScenario = Cast<UFlightScenarioSave>(
-			UGameplayStatics::LoadGameFromSlot(ScenarioSlotName, /*UserIndex=*/0));
-
-		if (!LoadedScenario || LoadedScenario->FlightFrames.Num() == 0)
-		{
-			return;
-		}
-
-		const FFlightFrame& FirstFrame      = LoadedScenario->FlightFrames[0];
-		const FVector       InitialLocation = FirstFrame.Location;
-		const FRotator      InitialRotation = FirstFrame.Rotation;
-		const FVector       Offset          = InitialRotation.Vector() * TargetSpawnOffsetDistance;
-
-		const FTransform TrackerTransform(InitialRotation, InitialLocation);
-		AAirplane* TrackerAirplane = GetWorld()->SpawnActorDeferred<AAirplane>(
-			TrackerAirplaneClass, TrackerTransform, nullptr, nullptr, AlwaysSpawn);
-		if (TrackerAirplane) TrackerAirplane->Tags.Add(FName("Player"));
-
-		const FTransform TargetTransform(InitialRotation, InitialLocation + Offset);
-		AAirplane* TargetAirplane = GetWorld()->SpawnActorDeferred<AAirplane>(
-			TargetAirplaneClass, TargetTransform, nullptr, nullptr, AlwaysSpawn);
-		if (TargetAirplane) TargetAirplane->Tags.Add(FName("Target"));
-
-		if (TrackerAirplane) TrackerAirplane->FinishSpawning(TrackerTransform);
-		if (TargetAirplane)  TargetAirplane->FinishSpawning(TargetTransform);
-
-		if (TargetAirplane)
-		{
-			UFlightPlaybackComponent* Playback = NewObject<UFlightPlaybackComponent>(TargetAirplane);
-			Playback->SaveSlotName   = ScenarioSlotName;
-			Playback->PlaybackOffset = Offset;
-			Playback->RegisterComponent();
-			Playback->StartPlayback();
-		}
-
-		if (TrackerAirplane)
-		{
-			if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
-			{
-				PC->Possess(TrackerAirplane);
-			}
-		}
-	}
-	else if (CurrentSimulatorMode == ESimulatorMode::PlaybackAndAutoTrack)
-	{
-		if (!TargetAirplaneClass || !TrackerAirplaneClass)
-		{
-			return;
-		}
-
-		UFlightScenarioSave* LoadedScenario = Cast<UFlightScenarioSave>(
-			UGameplayStatics::LoadGameFromSlot(ScenarioSlotName, /*UserIndex=*/0));
-
-		if (!LoadedScenario || LoadedScenario->FlightFrames.Num() == 0)
-		{
-			return;
-		}
-
-		const FFlightFrame& FirstFrame      = LoadedScenario->FlightFrames[0];
-		const FVector       InitialLocation = FirstFrame.Location;
-		const FRotator      InitialRotation = FirstFrame.Rotation;
-		const FVector       Offset          = InitialRotation.Vector() * TargetSpawnOffsetDistance;
-
-		const FTransform TrackerTransform(InitialRotation, InitialLocation);
-		AAirplane* TrackerAirplane = GetWorld()->SpawnActorDeferred<AAirplane>(
-			TrackerAirplaneClass, TrackerTransform, nullptr, nullptr, AlwaysSpawn);
-		if (TrackerAirplane) TrackerAirplane->Tags.Add(FName("AutoTracker"));
-
-		const FTransform TargetTransform(InitialRotation, InitialLocation + Offset);
-		AAirplane* TargetAirplane = GetWorld()->SpawnActorDeferred<AAirplane>(
-			TargetAirplaneClass, TargetTransform, nullptr, nullptr, AlwaysSpawn);
-		if (TargetAirplane) TargetAirplane->Tags.Add(FName("Target"));
-
-		if (TrackerAirplane) TrackerAirplane->FinishSpawning(TrackerTransform);
-		if (TargetAirplane)  TargetAirplane->FinishSpawning(TargetTransform);
-
-		if (TargetAirplane)
-		{
-			UFlightPlaybackComponent* Playback = NewObject<UFlightPlaybackComponent>(TargetAirplane);
-			Playback->SaveSlotName   = ScenarioSlotName;
-			Playback->PlaybackOffset = Offset;
-			Playback->RegisterComponent();
-			Playback->StartPlayback();
-		}
-
-		if (TrackerAirplane)
-		{
-			// AttitudeControl присутній на КОЖНОМУ AAirplane (CDO), але неактивний за
-			// замовчуванням — тут вмикаємо його саме для Tracker'а. Конфігурація PID
-			// (Kp/Ki/Kd тощо) при цьому береться з Details-панелі конкретного
-			// Blueprint-класу TrackerAirplaneClass, а не з коду.
-			if (UAttitudeControlComponent* AttCtrl = TrackerAirplane->FindComponentByClass<UAttitudeControlComponent>())
-			{
-				AttCtrl->CommandEndpoint = AttitudeCommandEndpoint;
-				AttCtrl->ActivateAutopilot();
-			}
-
-			if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
-			{
-				PC->Possess(TrackerAirplane);
-			}
-		}
-	}
-	else if (CurrentSimulatorMode == ESimulatorMode::AutoTrack)
-	{
-		// Те саме, що PlaybackAndAutoTrack, але без дрона-цілі та без відтворення
-		// записаного сценарію: спавнимо лише трекер на PlayerStart, вмикаємо на ньому
-		// автопілот (він отримує уставки атитюду ззовні через ZMQ) і опановуємо його.
-		if (!TrackerAirplaneClass)
-		{
-			return;
-		}
-
-		AAirplane* TrackerAirplane = GetWorld()->SpawnActorDeferred<AAirplane>(
-			TrackerAirplaneClass, SpawnTransform, nullptr, nullptr, AlwaysSpawn);
-		if (!TrackerAirplane) return;
-		TrackerAirplane->Tags.Add(FName("AutoTracker"));
-		TrackerAirplane->FinishSpawning(SpawnTransform);
-
 		// AttitudeControl присутній на КОЖНОМУ AAirplane (CDO), але неактивний за
-		// замовчуванням — тут вмикаємо його саме для Tracker'а. Конфігурація PID
-		// (Kp/Ki/Kd тощо) при цьому береться з Details-панелі конкретного
-		// Blueprint-класу TrackerAirplaneClass, а не з коду.
-		if (UAttitudeControlComponent* AttCtrl = TrackerAirplane->FindComponentByClass<UAttitudeControlComponent>())
+		// замовчуванням — тут вмикаємо його саме для трекера. Конфігурація PID
+		// (Kp/Ki/Kd тощо) береться з Details-панелі Blueprint-класу літака, тож у
+		// кожного літака вона своя.
+		if (UAttitudeControlComponent* AttCtrl = Tracker->FindComponentByClass<UAttitudeControlComponent>())
 		{
 			AttCtrl->CommandEndpoint = AttitudeCommandEndpoint;
 			AttCtrl->ActivateAutopilot();
 		}
+	}
 
+	if (Pilot && CurrentSimulatorMode == ESimulatorMode::RecordTarget)
+	{
+		UFlightRecorderComponent* Recorder = NewObject<UFlightRecorderComponent>(Pilot);
+		Recorder->SaveSlotName = ScenarioSlotName;
+		Recorder->RegisterComponent();
+		Recorder->StartRecording();
+	}
+
+	// RecordTarget: опанування тут не виконується — так само було й до появи вибору літака.
+	AAirplane* ToPossess = Tracker ? Tracker
+		: (CurrentSimulatorMode == ESimulatorMode::Free ? Pilot : nullptr);
+	if (ToPossess)
+	{
 		if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
 		{
-			PC->Possess(TrackerAirplane);
-		}
-	}
-	else if (CurrentSimulatorMode == ESimulatorMode::Playback)
-	{
-		if (!TargetAirplaneClass)
-		{
-			return;
-		}
-
-		UFlightScenarioSave* LoadedScenario = Cast<UFlightScenarioSave>(
-			UGameplayStatics::LoadGameFromSlot(ScenarioSlotName, /*UserIndex=*/0));
-
-		if (!LoadedScenario || LoadedScenario->FlightFrames.Num() == 0)
-		{
-			return;
-		}
-
-		const FFlightFrame& FirstFrame      = LoadedScenario->FlightFrames[0];
-		const FVector       InitialLocation = FirstFrame.Location;
-		const FRotator      InitialRotation = FirstFrame.Rotation;
-
-		const FTransform TargetTransform(InitialRotation, InitialLocation);
-		AAirplane* TargetAirplane = GetWorld()->SpawnActorDeferred<AAirplane>(
-			TargetAirplaneClass, TargetTransform, nullptr, nullptr, AlwaysSpawn);
-		if (TargetAirplane) TargetAirplane->Tags.Add(FName("Target"));
-		if (TargetAirplane) TargetAirplane->FinishSpawning(TargetTransform);
-
-		if (TargetAirplane)
-		{
-			UFlightPlaybackComponent* Playback = NewObject<UFlightPlaybackComponent>(TargetAirplane);
-			Playback->SaveSlotName   = ScenarioSlotName;
-			Playback->PlaybackOffset = FVector();
-			Playback->RegisterComponent();
-			Playback->StartPlayback();
-		}
-	}
-	else if (CurrentSimulatorMode == ESimulatorMode::Free)
-	{
-		if (!TargetAirplaneClass)
-		{
-			return;
-		}
-
-		AAirplane* PlayerAirplane = GetWorld()->SpawnActorDeferred<AAirplane>(
-			TargetAirplaneClass, SpawnTransform, nullptr, nullptr, AlwaysSpawn);
-		if (!PlayerAirplane) return;
-		PlayerAirplane->Tags.Add(FName("Player"));
-		PlayerAirplane->FinishSpawning(SpawnTransform);
-
-		if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
-		{
-			PC->Possess(PlayerAirplane);
+			PC->Possess(ToPossess);
 		}
 	}
 
@@ -396,4 +367,5 @@ void AUAVSimulatorGameModeBase::StartSimulationImpl()
 	UpdateSensorSettings();
 	UpdateEWSettings();
 	UpdateWindSettings();
+	return true;
 }

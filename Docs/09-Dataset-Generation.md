@@ -93,6 +93,9 @@ legacy `.../attitude_control/map_objects.json`); `ObjectsJsonInline` як зап
 - Sweep: `OrbitRadiiMeters : TArray<float>` (одна повна сфера азимут/елевація на
   запис), `AzimuthStep` (45°), `ElevationMinDeg` (20), `ElevationMaxDeg` (70),
   `ElevationStep` (25), `AimJitterDeg` (4° — ціль не завжди в центрі),
+  `bRandomizeCameraRoll` (false) + `MaxCameraRollDeg` (±45° — крен камери навколо осі
+  погляду), `RandomSeed` (1337 — відхилення залежать лише від зерна й номера пострілу,
+  тому набори з креном і без нього мають однакові точки зйомки),
   `MarkerHeightMeters` (екструзія footprint-квада вгору), `DomeLiftMeters` (5),
   `CameraGroundClearanceMeters` (15 — камера не занурюється під рельєф).
 - Filter: `MinBBoxPixels` (12), `MinVisibleFraction` (0.5 — бокс кліпиться до

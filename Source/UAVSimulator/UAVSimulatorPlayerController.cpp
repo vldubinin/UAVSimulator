@@ -77,6 +77,7 @@ void AUAVSimulatorPlayerController::StartSimulationAndHideMenu()
 	if (AUAVSimulatorGameModeBase* GM = Cast<AUAVSimulatorGameModeBase>(GetWorld()->GetAuthGameMode()))
 	{
 		GM->StartSimulation();
+		if (!GM->bSimulationStarted) return; // причина вже на екрані; меню лишаємо відкритим
 	}
 	HideMenu();
 }

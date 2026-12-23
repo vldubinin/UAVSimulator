@@ -72,6 +72,19 @@ public:
 	UFUNCTION(BlueprintCallable, CallInEditor, meta = (DisplayName = "Розрахувати поляри для ЛА"), Category = "Автоматизація")
 	void GenerateAerodynamicPhysicalConfigutation();
 
+	/** Рахувати кожну поверхню цілком і брати частку сили кожної секції; кути руля — з кроком і інтерполяцією.
+	 *  Вимкнено — попередній розрахунок, кожна секція як окреме крило. */
+	UPROPERTY(EditAnywhere, Category = "Автоматизація", meta = (DisplayName = "Рахувати поверхню цілком (швидко)"))
+	bool bFastPolarCalculation = false;
+
+	/** Число Рейнольдса за середньою хордою поверхні. */
+	UPROPERTY(EditAnywhere, Category = "Автоматизація", meta = (DisplayName = "Число Рейнольдса", ClampMin = 10000.0, EditCondition = "bFastPolarCalculation"))
+	float PolarReynolds = 500000.0f;
+
+	/** Крок кута руля, який рахується напряму; решту градусів заповнює інтерполяція. */
+	UPROPERTY(EditAnywhere, Category = "Автоматизація", meta = (DisplayName = "Крок кута руля, °", ClampMin = 1, ClampMax = 10, EditCondition = "bFastPolarCalculation"))
+	int32 PolarFlapStepDeg = 5;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Simulation Settings",
 		meta = (ToolTip = "Значення '1' відповідає звичайній швидкості.", DisplayName = "Швидкість роботи симуляції"))
 	float DebugSimulatorSpeed = 1.0f;

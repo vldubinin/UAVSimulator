@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "UAVSimulator/Interfaces/UAVSensorInterface.h"
+#include "UAVSimulator/Util/SensorErrorModel.h"
 #include "AttitudeIndicatorComponent.generated.h"
 
 /**
@@ -50,6 +51,8 @@ public:
 	FVector LatestAngularRateDps = FVector::ZeroVector;
 
 private:
+	FSensorErrorSource AngleErrors;
+	FSensorErrorSource RateErrors;
 	double LatestTimestamp = 0.0;
 	bool   bHasData        = false;
 };

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "UAVSimulator/Interfaces/UAVSensorInterface.h"
+#include "UAVSimulator/Util/SensorErrorModel.h"
 #include "GeoPositionDroneComponent.generated.h"
 
 class ACesiumGeoreference;
@@ -45,6 +46,10 @@ protected:
 	virtual void BeginPlay() override;
 
 private:
+	/** Похибка приймача й зсув від РЕБ. false — у зоні РЕБ сигнал втрачено. */
+	bool ApplyReceiverErrors(FVector& LongitudeLatitudeHeight, float DeltaTime);
+
+	FSensorErrorSource Errors;
 	/** Визначається в BeginPlay через ACesiumGeoreference::GetDefaultGeoreference. */
 	UPROPERTY()
 	ACesiumGeoreference* Georeference = nullptr;

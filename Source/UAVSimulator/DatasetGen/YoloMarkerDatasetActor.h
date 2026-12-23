@@ -120,6 +120,22 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Dataset|Sweep", meta = (ClampMin = 0.0, ClampMax = 30.0))
 	float AimJitterDeg = 4.0f;
 
+	/** Нахиляти камеру навколо осі погляду (крен) на випадковий кут у кожному пострілі —
+	 *  імітує крен літака в розвороті. Вимкнено за замовчуванням. Решта ракурсу (позиція,
+	 *  курс, тангаж) від цього прапорця не залежить: два прогони з тим самим RandomSeed,
+	 *  з креном і без, мають однакові точки зйомки. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Dataset|Sweep")
+	bool bRandomizeCameraRoll = false;
+
+	/** Найбільший крен, ± градусів (рівномірний розподіл). Діє лише з bRandomizeCameraRoll. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Dataset|Sweep", meta = (ClampMin = 0.0, ClampMax = 90.0, EditCondition = "bRandomizeCameraRoll"))
+	float MaxCameraRollDeg = 45.0f;
+
+	/** Зерно випадкових відхилень камери. Відхилення залежать лише від зерна й номера
+	 *  пострілу, а не від того, скільки кадрів вантажилися тайли. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Dataset|Sweep")
+	int32 RandomSeed = 1337;
+
 	/** Витягнути кожен чотирикутник основи на цю висоту вздовж локальної вертикалі
 	 *  перед проєкцією, щоб box охоплював висоту будівлі, а не лише її контур на
 	 *  землі. 0 = лише основа (як у UCustomSurroundingsScannerComponent). */
@@ -322,7 +338,6 @@ private:
 	int32 SavedFrameCount    = 0;
 	int32 AttemptedShotCount = 0;
 	int32 ValEveryN          = 6;
-	FRandomStream Rng;
 
 	TArray<FCustomSurroundingObject> Objects;
 	TArray<FShot>                    Shots;

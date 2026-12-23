@@ -18,6 +18,7 @@
 #include "UAVSimulator/Actor/StreetLightsManager.h"
 #include "UAVSimulator/Actor/TimeOfDayManager.h"
 #include "UAVSimulator/Actor/FogManager.h"
+#include "UAVSimulator/Subsystem/TestConditionsSubsystem.h"
 #include "UAVSimulator/UAVSimulator.h"
 
 const FString UEnvironmentSectionWidget::EnvironmentSaveSlotName = TEXT("EnvironmentSettings");
@@ -519,6 +520,14 @@ void UEnvironmentSectionWidget::LoadAndApplySavedSettings()
 
 void UEnvironmentSectionWidget::SaveCurrentSettings()
 {
+	// Поки стенд тримає свої умови прогону, у світі не налаштування користувача — не зберігаємо їх.
+	const UTestConditionsSubsystem* Conditions = GetWorld() ? GetWorld()->GetSubsystem<UTestConditionsSubsystem>() : nullptr;
+	if (Conditions && Conditions->AreConditionsActive())
+	{
+		UE_LOG(LogUAV, Warning, TEXT("EnvironmentSectionWidget: діють умови стенда — налаштування меню не збережено"));
+		return;
+	}
+
 	UEnvironmentSettingsSave* Save = Cast<UEnvironmentSettingsSave>(
 		UGameplayStatics::CreateSaveGameObject(UEnvironmentSettingsSave::StaticClass()));
 

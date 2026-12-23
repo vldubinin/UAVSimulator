@@ -22,6 +22,17 @@ public:
 	static void GenerateAerodynamicPhysicalConfigutation(TArray<UAerodynamicSurfaceSC*> Surfaces);
 
 	/**
+	 * Рахує поляри секцій так, що VSPAERO бачить усю поверхню (з дзеркальною половиною), а не окремі секції
+	 * (Tools/OpenVSP/surface_polars.py). Кожна секція, як і раніше, отримує власну таблицю.
+	 * Опис поверхні записується у Saved/PolarCache; назви таблиць містять його контрольну суму, тож зміна
+	 * геометрії, числа Рейнольдса чи кроку дає нові таблиці, а старі не перезаписуються.
+	 * @param Surfaces    — аеродинамічні поверхні ЛА.
+	 * @param Reynolds    — число Рейнольдса за середньою хордою поверхні.
+	 * @param FlapStepDeg — крок кута руля, який рахується напряму; решту градусів заповнює інтерполяція.
+	 */
+	static void GenerateSurfacePolars(const TArray<UAerodynamicSurfaceSC*>& Surfaces, float Reynolds, int32 FlapStepDeg);
+
+	/**
 	 * Запускає XFoil для однієї секції поверхні — аналог виклику "xfoil.exe < com.txt" з командного рядка:
 	 *   1. Видаляє Tools/XFoil/polar.dat якщо існує.
 	 *   2. Копіює PathToProfile як Tools/XFoil/polar.dat.

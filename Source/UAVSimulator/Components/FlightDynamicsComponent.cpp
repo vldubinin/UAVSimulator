@@ -297,7 +297,10 @@ void UFlightDynamicsComponent::UpdateThrottleControl(float Throttle)
 
 void UFlightDynamicsComponent::GenerateAerodynamicPhysicalConfigutation()
 {
-	AerodynamicPhysicalCalculationUtil::GenerateAerodynamicPhysicalConfigutation(Surfaces);
+	if (bFastPolarCalculation)
+		AerodynamicPhysicalCalculationUtil::GenerateSurfacePolars(Surfaces, PolarReynolds, PolarFlapStepDeg);
+	else
+		AerodynamicPhysicalCalculationUtil::GenerateAerodynamicPhysicalConfigutation(Surfaces);
 }
 
 void UFlightDynamicsComponent::UpdateVortexWake()

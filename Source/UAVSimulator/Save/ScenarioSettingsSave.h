@@ -29,4 +29,14 @@ public:
 
 	UPROPERTY(BlueprintReadWrite)
 	EOnboardTargetMode SensorsMode = EOnboardTargetMode::Drone;
+
+	/** Шляхи класів вибраних літаків; порожньо — клас із Blueprint GameMode. */
+	UPROPERTY(BlueprintReadWrite)
+	FString TrackerAirplaneClassPath;
+
+	UPROPERTY(BlueprintReadWrite)
+	FString TargetAirplaneClassPath;
+
+	UPROPERTY(BlueprintReadWrite)
+	bool bOverrideRecordedTargetClass = false;
 };

@@ -7,6 +7,7 @@
 class UCheckBox;
 class UButton;
 class UEditableTextBox;
+class USpinBox;
 class ADroneDatasetGeneratorActor;
 class ADroneKeyPointDatasetActor;
 class ASceneObjectDatasetActor;
@@ -53,6 +54,14 @@ protected:
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UEditableTextBox> MarkerDatasetPathTextBox;
 
+	/** Випадковий крен камери генератора маркерів (bRandomizeCameraRoll). */
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UCheckBox> CheckBoxMarkerCameraRoll;
+
+	/** Найбільший крен, ± градусів (MaxCameraRollDeg). */
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<USpinBox> SpinBoxMarkerCameraRoll;
+
 	virtual void OnSectionActivated_Implementation() override;
 
 private:
@@ -74,6 +83,8 @@ private:
 	UFUNCTION() void OnKPointDetectionPathCommitted(const FText& Text, ETextCommit::Type CommitType);
 	UFUNCTION() void OnSceneObjectExportPathCommitted(const FText& Text, ETextCommit::Type CommitType);
 	UFUNCTION() void OnMarkerDatasetPathCommitted(const FText& Text, ETextCommit::Type CommitType);
+	UFUNCTION() void OnMarkerCameraRollToggled(bool bIsChecked);
+	UFUNCTION() void OnMarkerCameraRollCommitted(float Value, ETextCommit::Type CommitType);
 	UFUNCTION() void OnSegmentationMaskChanged(bool bIsChecked);
 	UFUNCTION() void OnBBoxDetectionChanged(bool bIsChecked);
 

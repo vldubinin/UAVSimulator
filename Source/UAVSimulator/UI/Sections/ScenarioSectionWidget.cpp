@@ -1,5 +1,8 @@
 #include "ScenarioSectionWidget.h"
 #include "UAVSimulator/UAVSimulatorGameModeBase.h"
+#include "UAVSimulator/Actor/Airplane.h"
+#include "UAVSimulator/Util/AircraftCatalog.h"
+#include "Components/CheckBox.h"
 #include "Components/ComboBoxString.h"
 #include "Components/EditableText.h"
 #include "Components/SpinBox.h"
@@ -16,6 +19,7 @@ void UScenarioSectionWidget::NativeConstruct()
 
 	PopulateModeComboBox();
 	PopulateOnboardModeComboBoxes();
+	PopulateAircraftComboBoxes();
 	LoadAndApplySavedSettings();
 	SyncFromGameMode();
 
@@ -24,6 +28,24 @@ void UScenarioSectionWidget::NativeConstruct()
 	SpinBoxOffsetDistance->OnValueChanged.AddDynamic(this, &UScenarioSectionWidget::OnOffsetDistanceChanged);
 	ComboBoxOnboardCameraMode->OnSelectionChanged.AddDynamic(this, &UScenarioSectionWidget::OnOnboardCameraModeSelectionChanged);
 	ComboBoxSensorsMode->OnSelectionChanged.AddDynamic(this, &UScenarioSectionWidget::OnSensorsModeSelectionChanged);
+	if (ComboBoxTrackerAircraft)
+		ComboBoxTrackerAircraft->OnSelectionChanged.AddDynamic(this, &UScenarioSectionWidget::OnTrackerAircraftSelectionChanged);
+	if (ComboBoxTargetAircraft)
+		ComboBoxTargetAircraft->OnSelectionChanged.AddDynamic(this, &UScenarioSectionWidget::OnTargetAircraftSelectionChanged);
+	if (CheckBoxOverrideRecordedTarget)
+		CheckBoxOverrideRecordedTarget->OnCheckStateChanged.AddDynamic(this, &UScenarioSectionWidget::OnOverrideRecordedTargetChanged);
+}
+
+void UScenarioSectionWidget::PopulateAircraftComboBoxes()
+{
+	const TArray<FAircraftCatalogEntry> Aircraft = AircraftCatalog::GetAll();
+	for (UComboBoxString* ComboBox : { ComboBoxTrackerAircraft.Get(), ComboBoxTargetAircraft.Get() })
+	{
+		if (!ComboBox) continue;
+		ComboBox->ClearOptions();
+		for (const FAircraftCatalogEntry& Entry : Aircraft)
+			ComboBox->AddOption(Entry.Name);
+	}
 }
 
 void UScenarioSectionWidget::PopulateOnboardModeComboBoxes()
@@ -60,6 +82,12 @@ void UScenarioSectionWidget::SyncFromGameMode()
 	RefreshTrajectoryNameVisibility(GM->CurrentSimulatorMode);
 	ComboBoxOnboardCameraMode->SetSelectedOption(OnboardTargetModeToString(GM->OnboardCameraMode));
 	ComboBoxSensorsMode->SetSelectedOption(OnboardTargetModeToString(GM->SensorsMode));
+	if (ComboBoxTrackerAircraft)
+		ComboBoxTrackerAircraft->SetSelectedOption(AircraftCatalog::GetName(GM->TrackerAirplaneClass));
+	if (ComboBoxTargetAircraft)
+		ComboBoxTargetAircraft->SetSelectedOption(AircraftCatalog::GetName(GM->TargetAirplaneClass));
+	if (CheckBoxOverrideRecordedTarget)
+		CheckBoxOverrideRecordedTarget->SetIsChecked(GM->bOverrideRecordedTargetClass);
 }
 
 void UScenarioSectionWidget::RefreshOffsetVisibility(ESimulatorMode Mode)
@@ -125,6 +153,35 @@ void UScenarioSectionWidget::OnSensorsModeSelectionChanged(FString SelectedItem,
 	SaveCurrentSettings();
 }
 
+void UScenarioSectionWidget::OnTrackerAircraftSelectionChanged(FString SelectedItem, ESelectInfo::Type SelectionType)
+{
+	if (SelectionType == ESelectInfo::Direct) return; // програмна синхронізація, а не вибір користувача
+	AUAVSimulatorGameModeBase* GM = GetGameMode();
+	const TSubclassOf<AAirplane> Selected = AircraftCatalog::Resolve(SelectedItem);
+	if (!GM || !Selected) return;
+	GM->TrackerAirplaneClass = Selected;
+	SaveCurrentSettings();
+}
+
+void UScenarioSectionWidget::OnTargetAircraftSelectionChanged(FString SelectedItem, ESelectInfo::Type SelectionType)
+{
+	if (SelectionType == ESelectInfo::Direct) return;
+	AUAVSimulatorGameModeBase* GM = GetGameMode();
+	const TSubclassOf<AAirplane> Selected = AircraftCatalog::Resolve(SelectedItem);
+	if (!GM || !Selected) return;
+	GM->TargetAirplaneClass = Selected;
+	SaveCurrentSettings();
+}
+
+void UScenarioSectionWidget::OnOverrideRecordedTargetChanged(bool bIsChecked)
+{
+	if (AUAVSimulatorGameModeBase* GM = GetGameMode())
+	{
+		GM->bOverrideRecordedTargetClass = bIsChecked;
+	}
+	SaveCurrentSettings();
+}
+
 void UScenarioSectionWidget::OnSectionActivated_Implementation()
 {
 	SyncFromGameMode();
@@ -146,6 +203,12 @@ void UScenarioSectionWidget::LoadAndApplySavedSettings()
 	GM->TargetSpawnOffsetDistance = Save->TargetSpawnOffsetDistance;
 	GM->OnboardCameraMode         = Save->OnboardCameraMode;
 	GM->SensorsMode               = Save->SensorsMode;
+	GM->bOverrideRecordedTargetClass = Save->bOverrideRecordedTargetClass;
+	// Збережений літак міг зникнути з проєкту — тоді лишається клас із Blueprint GameMode.
+	if (const TSubclassOf<AAirplane> Tracker = AircraftCatalog::Resolve(Save->TrackerAirplaneClassPath))
+		GM->TrackerAirplaneClass = Tracker;
+	if (const TSubclassOf<AAirplane> Target = AircraftCatalog::Resolve(Save->TargetAirplaneClassPath))
+		GM->TargetAirplaneClass = Target;
 }
 
 void UScenarioSectionWidget::SaveCurrentSettings()
@@ -162,6 +225,9 @@ void UScenarioSectionWidget::SaveCurrentSettings()
 	Save->TargetSpawnOffsetDistance = GM->TargetSpawnOffsetDistance;
 	Save->OnboardCameraMode         = GM->OnboardCameraMode;
 	Save->SensorsMode               = GM->SensorsMode;
+	Save->TrackerAirplaneClassPath  = GetPathNameSafe(GM->TrackerAirplaneClass);
+	Save->TargetAirplaneClassPath   = GetPathNameSafe(GM->TargetAirplaneClass);
+	Save->bOverrideRecordedTargetClass = GM->bOverrideRecordedTargetClass;
 
 	UGameplayStatics::SaveGameToSlot(Save, ScenarioSaveSlotName, /*UserIndex=*/0);
 }

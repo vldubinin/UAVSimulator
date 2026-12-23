@@ -48,6 +48,12 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Streaming")
 	TArray<TObjectPtr<UActorComponent>> Sensors;
 
+	/** Номер останнього надісланого пакета (поле "seq" конверта); 0 — ще не було жодного. */
+	int64 GetLastPacketSeq() const { return LastPacketSeq; }
+
+	/** Повторно надсилає останній пакет без змін — для підписника, який ще не встиг під'єднатись. */
+	void ResendLastPacket();
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -56,7 +62,12 @@ private:
 	/** Опитує кожен датчик, об'єднує результати, надсилає одне ZMQ multipart-повідомлення. */
 	void CollectAndSend();
 
+	void SendParts(const TArray<TArray<uint8>>& Parts);
+
 	bool IsEnabledSensors();
+
+	int64 LastPacketSeq = 0;
+	TArray<TArray<uint8>> LastPacketParts;
 
 	FZmqSocketState* ZmqState = nullptr;
 

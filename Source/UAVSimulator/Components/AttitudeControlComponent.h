@@ -8,6 +8,8 @@
 
 struct FZmqPullState;
 class UFlightDynamicsComponent;
+class USensorBusComponent;
+class FJsonObject;
 
 /**
  * Приймає команди по орієнтації від зовнішнього алгоритму через ZMQ PULL-сокет
@@ -15,6 +17,10 @@ class UFlightDynamicsComponent;
  *
  * Формат повідомлення (JSON, UTF-8, звичайний send — не multipart):
  *   {"command_type":"SET_ATTITUDE_TARGET","roll":0.0,"pitch":0.0,"yaw_rate":0.0,"thrust":0.5}
+ *
+ * Покроковий режим (EnableLockstep): після обробки кожного пакета шини алгоритм надсилає в
+ * цей самий сокет {"command_type":"STEP_DONE","seq":<seq пакета>}, а команда додатково несе
+ * "obs_time" — час даних, за якими її обчислено.
  *
  * Сторона алгоритму: zmq.PUSH → connect("tcp://localhost:5556")
  * Сторона Unreal:    zmq.PULL ← bind("tcp://*:5556")
@@ -48,6 +54,21 @@ public:
 	 * автопілот на КОНКРЕТНОМУ екземплярі.
 	 */
 	void ActivateAutopilot();
+
+	/**
+	 * Покроковий режим: симуляція не рухається далі, доки алгоритм не підтвердить обробку
+	 * останнього пакета шини. Команда діє не раніше ніж через LatencySeconds часу симуляції від
+	 * часу своїх даних (і не раніше наступного кадру), тож затримка алгоритму задана явно й не
+	 * залежить від швидкості комп'ютера. TimeoutSeconds — реальний час очікування, після якого
+	 * сесія завершується з причиною lockstep_timeout. false — на літаку немає активної шини.
+	 */
+	bool EnableLockstep(float LatencySeconds, float TimeoutSeconds);
+
+	bool  IsLockstepEnabled() const { return bLockstep; }
+	float GetLockstepLatency() const { return LockstepLatency; }
+
+	/** Вихід із покрокового режиму; очікування, що триває, завершується одразу. */
+	void ReleaseLockstep() { bLockstep = false; }
 
 	/** PID: похибка кута крену (рад) → сигнал елеронів [-1, 1] */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Control|PID")
@@ -94,6 +115,12 @@ protected:
 
 private:
 	void PollCommands();
+	void HandleMessage(const FString& Json);
+	void ApplySetpoint(const FJsonObject& Command);
+	/** Блокує ігровий потік, доки не прийде STEP_DONE для останнього пакета шини. */
+	void WaitForStepDone();
+	/** Застосовує відкладені команди, час дії яких настав. */
+	void ApplyDueCommands();
 	/** Запускає PID за прийнятою уставкою і кешує результат у Last* (запис робить координатор). */
 	void ComputeCommands(float DeltaTime);
 
@@ -110,6 +137,14 @@ private:
 	float LastElevator = 0.f;
 	float LastRudder   = 0.f;
 	float LastThrust   = 0.f;
+
+	bool  bLockstep       = false;
+	float LockstepLatency = 0.f;
+	float LockstepTimeout = 60.f;
+	int64 AckedSeq        = 0;
+	TWeakObjectPtr<USensorBusComponent> LockstepBus;
+	/** Команди покрокового режиму: (час симуляції, з якого діє; вміст). */
+	TArray<TPair<double, TSharedPtr<FJsonObject>>> DelayedCommands;
 
 	double LastCommandWorldTime = -1.0;
 	int32  ReceivedCommandCount = 0;
