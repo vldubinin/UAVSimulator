@@ -2,3 +2,4 @@ sessions/
 __pycache__/
 *.egg-info/
 /improve/
+pipelines/

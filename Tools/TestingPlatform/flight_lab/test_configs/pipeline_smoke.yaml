@@ -1,0 +1,12 @@
+# Швидка перевірка нового комп'ютера: 3 кадри, 1 епоха, один політ на 20 с. Результати ні для чого не придатні.
+name: smoke
+out_dir: ../pipelines
+
+dataset:
+  params: {max_markers: 1, orbit_radii_meters: [150], azimuth_step: 120, elevation_min_deg: 40, elevation_max_deg: 40, random_seed: 1}
+
+train:
+  - {id: smoke, model: ../../custom_objects_dataset/yolov8n.pt, args: {epochs: 1, imgsz: 640, batch: 2, workers: 0}}
+
+series:
+  - series_smoke.yaml

@@ -42,9 +42,13 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Keyboard Input")
 	float RawThrottle = 0.f;
 
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Keyboard Input")
+	float RawTrim = 0.f;
+
 private:
 	void OnRoll(float Value)     { RawRoll = Value; }
 	void OnPitch(float Value)    { RawPitch = Value; }
 	void OnYaw(float Value)      { RawYaw = Value; }
 	void OnThrottle(float Value) { RawThrottle = Value; }
+	void OnTrim(float Value)     { RawTrim = Value; }
 };

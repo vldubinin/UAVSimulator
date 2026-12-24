@@ -2,7 +2,6 @@
 #include "UAVSimulator/UAVSimulatorGameModeBase.h"
 #include "UAVSimulator/Actor/Airplane.h"
 #include "UAVSimulator/Util/AircraftCatalog.h"
-#include "Components/CheckBox.h"
 #include "Components/ComboBoxString.h"
 #include "Components/EditableText.h"
 #include "Components/SpinBox.h"
@@ -12,6 +11,7 @@
 #include "UAVSimulator/Save/ScenarioSettingsSave.h"
 
 const FString UScenarioSectionWidget::ScenarioSaveSlotName = TEXT("ScenarioSettings");
+const FString UScenarioSectionWidget::TargetFromScenarioOption = TEXT("Зі сценарію");
 
 void UScenarioSectionWidget::NativeConstruct()
 {
@@ -32,8 +32,6 @@ void UScenarioSectionWidget::NativeConstruct()
 		ComboBoxTrackerAircraft->OnSelectionChanged.AddDynamic(this, &UScenarioSectionWidget::OnTrackerAircraftSelectionChanged);
 	if (ComboBoxTargetAircraft)
 		ComboBoxTargetAircraft->OnSelectionChanged.AddDynamic(this, &UScenarioSectionWidget::OnTargetAircraftSelectionChanged);
-	if (CheckBoxOverrideRecordedTarget)
-		CheckBoxOverrideRecordedTarget->OnCheckStateChanged.AddDynamic(this, &UScenarioSectionWidget::OnOverrideRecordedTargetChanged);
 }
 
 void UScenarioSectionWidget::PopulateAircraftComboBoxes()
@@ -43,6 +41,8 @@ void UScenarioSectionWidget::PopulateAircraftComboBoxes()
 	{
 		if (!ComboBox) continue;
 		ComboBox->ClearOptions();
+		if (ComboBox == ComboBoxTargetAircraft)
+			ComboBox->AddOption(TargetFromScenarioOption);
 		for (const FAircraftCatalogEntry& Entry : Aircraft)
 			ComboBox->AddOption(Entry.Name);
 	}
@@ -80,14 +80,14 @@ void UScenarioSectionWidget::SyncFromGameMode()
 	SpinBoxOffsetDistance->SetValue(GM->TargetSpawnOffsetDistance);
 	RefreshOffsetVisibility(GM->CurrentSimulatorMode);
 	RefreshTrajectoryNameVisibility(GM->CurrentSimulatorMode);
+	RefreshTargetAircraftVisibility();
 	ComboBoxOnboardCameraMode->SetSelectedOption(OnboardTargetModeToString(GM->OnboardCameraMode));
 	ComboBoxSensorsMode->SetSelectedOption(OnboardTargetModeToString(GM->SensorsMode));
 	if (ComboBoxTrackerAircraft)
 		ComboBoxTrackerAircraft->SetSelectedOption(AircraftCatalog::GetName(GM->TrackerAirplaneClass));
 	if (ComboBoxTargetAircraft)
-		ComboBoxTargetAircraft->SetSelectedOption(AircraftCatalog::GetName(GM->TargetAirplaneClass));
-	if (CheckBoxOverrideRecordedTarget)
-		CheckBoxOverrideRecordedTarget->SetIsChecked(GM->bOverrideRecordedTargetClass);
+		ComboBoxTargetAircraft->SetSelectedOption(GM->bOverrideRecordedTargetClass
+			? AircraftCatalog::GetName(GM->TargetAirplaneClass) : TargetFromScenarioOption);
 }
 
 void UScenarioSectionWidget::RefreshOffsetVisibility(ESimulatorMode Mode)
@@ -105,6 +105,16 @@ void UScenarioSectionWidget::RefreshTrajectoryNameVisibility(ESimulatorMode Mode
 	TrajectoryName->SetVisibility(bVisible ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 }
 
+void UScenarioSectionWidget::RefreshTargetAircraftVisibility()
+{
+	const AUAVSimulatorGameModeBase* GM = GetGameMode();
+	const bool bVisible = GM && GM->IsPlaybackMode(); // ціль є лише в режимах відтворення
+	for (UWidget* Widget : { L_TargetAircraft_Box.Get(), R_TargetAircraft_Box.Get() })
+	{
+		if (Widget) Widget->SetVisibility(bVisible ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	}
+}
+
 void UScenarioSectionWidget::OnModeSelectionChanged(FString SelectedItem, ESelectInfo::Type /*SelectionType*/)
 {
 	AUAVSimulatorGameModeBase* GM = GetGameMode();
@@ -114,6 +124,7 @@ void UScenarioSectionWidget::OnModeSelectionChanged(FString SelectedItem, ESelec
 	GM->CurrentSimulatorMode = NewMode;
 	RefreshOffsetVisibility(NewMode);
 	RefreshTrajectoryNameVisibility(NewMode);
+	RefreshTargetAircraftVisibility();
 	SaveCurrentSettings();
 }
 
@@ -167,17 +178,17 @@ void UScenarioSectionWidget::OnTargetAircraftSelectionChanged(FString SelectedIt
 {
 	if (SelectionType == ESelectInfo::Direct) return;
 	AUAVSimulatorGameModeBase* GM = GetGameMode();
-	const TSubclassOf<AAirplane> Selected = AircraftCatalog::Resolve(SelectedItem);
-	if (!GM || !Selected) return;
-	GM->TargetAirplaneClass = Selected;
-	SaveCurrentSettings();
-}
-
-void UScenarioSectionWidget::OnOverrideRecordedTargetChanged(bool bIsChecked)
-{
-	if (AUAVSimulatorGameModeBase* GM = GetGameMode())
+	if (!GM) return;
+	if (SelectedItem == TargetFromScenarioOption)
 	{
-		GM->bOverrideRecordedTargetClass = bIsChecked;
+		GM->bOverrideRecordedTargetClass = false;
+	}
+	else
+	{
+		const TSubclassOf<AAirplane> Selected = AircraftCatalog::Resolve(SelectedItem);
+		if (!Selected) return;
+		GM->TargetAirplaneClass = Selected;
+		GM->bOverrideRecordedTargetClass = true;
 	}
 	SaveCurrentSettings();
 }
@@ -245,23 +256,24 @@ FString UScenarioSectionWidget::ModeToString(ESimulatorMode Mode)
 {
 	switch (Mode)
 	{
-	case ESimulatorMode::RecordTarget:     return TEXT("Record Target");
-	case ESimulatorMode::PlaybackAndTrack: return TEXT("Playback and Track");
-	case ESimulatorMode::Playback:         return TEXT("Playback");
-	case ESimulatorMode::PlaybackAndAutoTrack:         return TEXT("Playback and Auto Track");
-	case ESimulatorMode::AutoTrack:        return TEXT("Auto Track");
-	case ESimulatorMode::Free:              return TEXT("Free");
+	case ESimulatorMode::RecordTarget:         return TEXT("Запис траєкторії");
+	case ESimulatorMode::PlaybackAndTrack:     return TEXT("Відтворення та супровід");
+	case ESimulatorMode::PlaybackAndAutoTrack: return TEXT("Відтворення та автопілот");
+	case ESimulatorMode::AutoTrack:            return TEXT("Автопілот");
+	case ESimulatorMode::Playback:             return TEXT("Відтворення");
+	case ESimulatorMode::Free:                 return TEXT("Вільний політ");
 	}
-	return TEXT("Record Target");
+	return ModeToString(ESimulatorMode::RecordTarget);
 }
 
 ESimulatorMode UScenarioSectionWidget::StringToMode(const FString& Str)
 {
-	if (Str == TEXT("Playback and Track")) return ESimulatorMode::PlaybackAndTrack;
-	if (Str == TEXT("Playback"))           return ESimulatorMode::Playback;
-	if (Str == TEXT("Playback and Auto Track"))           return ESimulatorMode::PlaybackAndAutoTrack;
-	if (Str == TEXT("Auto Track"))         return ESimulatorMode::AutoTrack;
-	if (Str == TEXT("Free"))               return ESimulatorMode::Free;
+	// Тексти пунктів задано лише в ModeToString, тож напис і режим не розійдуться.
+	for (const ESimulatorMode Mode : { ESimulatorMode::PlaybackAndTrack, ESimulatorMode::PlaybackAndAutoTrack,
+		ESimulatorMode::AutoTrack, ESimulatorMode::Playback, ESimulatorMode::Free })
+	{
+		if (Str == ModeToString(Mode)) return Mode;
+	}
 	return ESimulatorMode::RecordTarget;
 }
 
@@ -269,16 +281,18 @@ FString UScenarioSectionWidget::OnboardTargetModeToString(EOnboardTargetMode Mod
 {
 	switch (Mode)
 	{
-	case EOnboardTargetMode::Drone:  return TEXT("Drone");
-	case EOnboardTargetMode::Target: return TEXT("Target");
-	case EOnboardTargetMode::None:   return TEXT("None");
+	case EOnboardTargetMode::Drone:  return TEXT("Літак головний");
+	case EOnboardTargetMode::Target: return TEXT("Літак ціль");
+	case EOnboardTargetMode::None:   return TEXT("Вимкнено");
 	}
-	return TEXT("Drone");
+	return OnboardTargetModeToString(EOnboardTargetMode::Drone);
 }
 
 EOnboardTargetMode UScenarioSectionWidget::StringToOnboardTargetMode(const FString& Str)
 {
-	if (Str == TEXT("Target")) return EOnboardTargetMode::Target;
-	if (Str == TEXT("None"))   return EOnboardTargetMode::None;
+	for (const EOnboardTargetMode Mode : { EOnboardTargetMode::Target, EOnboardTargetMode::None })
+	{
+		if (Str == OnboardTargetModeToString(Mode)) return Mode;
+	}
 	return EOnboardTargetMode::Drone;
 }

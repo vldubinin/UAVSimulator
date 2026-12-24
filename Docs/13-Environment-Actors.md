@@ -309,7 +309,7 @@ footprint (`BBoxCornersWorldMeters`) із кроком `LightSpacingMeters` (д�
 `AStreetLightsManager::SetDataSource(EStreetLightsDataSource)` (`Entity/StreetLightsDataSource.h`)
 обирає, з якого сканера береться список будівель. Керується
 `ComboBoxStreetLightsDataSource` (`UComboBoxString`, `OptionalWidget`; опції
-"Custom"/"Cesium" додаються з C++) у `UEnvironmentSectionWidget`, зберігається в
+«Власні дані» (`Custom`) / «Cesium» додаються з C++) у `UEnvironmentSectionWidget`, зберігається в
 `UEnvironmentSettingsSave::StreetLightsDataSource`.
 
 | Джерело | Сканер | Що виходить |

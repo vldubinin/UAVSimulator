@@ -23,6 +23,9 @@ class UAVSIMULATOR_API USubAerodynamicSurfaceSC : public USceneComponent
 public:
 	USubAerodynamicSurfaceSC();
 
+	/** Створювати підписи площі й відстані до центра мас; задати до InitComponent. */
+	bool bShowLabels = false;
+
 	/**
 	 * Ініціалізує підповерхню: зберігає профілі, хорди, площу, центр тиску та відстань до центру мас.
 	 * Також відображає відлагоджувальну візуалізацію поверхні, закрилка та міток у редакторі.

@@ -9,6 +9,7 @@
 #include "UAVSimulator/Components/FlightDynamicsComponent.h"
 #include "UAVSimulator/Components/AttitudeControlComponent.h"
 #include "UAVSimulator/Components/SensorBusComponent.h"
+#include "UAVSimulator/DatasetGen/YoloMarkerDatasetActor.h"
 #include "UAVSimulator/Interfaces/UAVSensorInterface.h"
 #include "UAVSimulator/Subsystem/TestConditionsSubsystem.h"
 #include "UAVSimulator/Subsystem/UAVSimulationSubsystem.h"
@@ -269,7 +270,8 @@ bool UTestSessionSubsystem::ApplySessionOverrides(AUAVSimulatorGameModeBase& GM,
 	if (Tracker)      GM.TrackerAirplaneClass = Tracker;
 	if (Target)       GM.TargetAirplaneClass = Target;
 	GM.bTargetClassRequestedByBench = Target != nullptr;
-	if (bHasOverride) GM.bOverrideRecordedTargetClass = bOverride;
+	// Клас цілі від стенда без явної заміни не успадковує вибір меню: інший записаний клас — помилка старту.
+	if (bHasOverride || Target) GM.bOverrideRecordedTargetClass = bOverride;
 	if (bHasOffset)   GM.TargetSpawnOffsetDistance = static_cast<float>(OffsetM * 100.0);
 	return true;
 }
@@ -320,6 +322,53 @@ FString UTestSessionSubsystem::HandleRequest(const FString& RequestJson)
 	if (bHasConditions && !Req->TryGetObjectField(TEXT("conditions"), ConditionsField))
 	{
 		return ToJsonString(MakeReply(false, TEXT("'conditions' must be an object")));
+	}
+
+	AYoloMarkerDatasetActor* Dataset = nullptr;
+	if (World)
+	{
+		TActorIterator<AYoloMarkerDatasetActor> It(World);
+		if (It) Dataset = *It;
+	}
+
+	// Генерація датасету змінює налаштування тайлів і знімає сцену, тож політ і зміна умов її зіпсували б.
+	if (Dataset && Dataset->IsGenerating() && (Command == TEXT("START") || Command == TEXT("PREPARE")
+		|| Command == TEXT("SET_CONDITIONS") || Command == TEXT("RESET_CONDITIONS")))
+	{
+		return ToJsonString(MakeReply(false, TEXT("dataset generation is running")));
+	}
+
+	if (Command == TEXT("START_DATASET") || Command == TEXT("DATASET_STATUS") || Command == TEXT("CANCEL_DATASET"))
+	{
+		if (!Dataset) return ToJsonString(MakeReply(false, TEXT("no YoloMarkerDatasetActor on the map")));
+
+		if (Command == TEXT("START_DATASET"))
+		{
+			if (!GM || GM->bSimulationStarted) return ToJsonString(MakeReply(false, TEXT("stop the simulation first")));
+
+			FString OutputDir, Error;
+			if (!Req->TryGetStringField(TEXT("output_dir"), OutputDir) || FPaths::IsRelative(OutputDir))
+			{
+				return ToJsonString(MakeReply(false, TEXT("output_dir must be an absolute path")));
+			}
+			const TSharedPtr<FJsonObject>* Params = nullptr;
+			if (Req->HasField(TEXT("params")) && !Req->TryGetObjectField(TEXT("params"), Params))
+			{
+				return ToJsonString(MakeReply(false, TEXT("'params' must be an object")));
+			}
+			if (!Dataset->StartFromBench(Params ? **Params : FJsonObject(), OutputDir, Error))
+			{
+				return ToJsonString(MakeReply(false, Error));
+			}
+		}
+		else if (Command == TEXT("CANCEL_DATASET"))
+		{
+			Dataset->CancelGeneration();
+		}
+
+		TSharedRef<FJsonObject> R = MakeReply(true);
+		R->Values.Append(Dataset->DescribeProgress()->Values);
+		return ToJsonString(R);
 	}
 
 	if (Command == TEXT("LIST_AIRCRAFT"))

@@ -6,7 +6,6 @@
 #include "UAVSimulator/Entity/OnboardTargetMode.h"
 #include "ScenarioSectionWidget.generated.h"
 
-class UCheckBox;
 class UComboBoxString;
 class UEditableText;
 class USpinBox;
@@ -51,18 +50,22 @@ protected:
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UComboBoxString> ComboBoxSensorsMode;
 
-	/** Літак апарата, що випробовується. Перелік — усі Blueprint-нащадки AAirplane (AircraftCatalog).
+	/** Головний літак: апарат, що випробовується, а в режимах RecordTarget і Free — літак, яким керує пілот.
+	 *  Перелік — Blueprint-літаки з папки Airplanes (AircraftCatalog).
 	 *  OptionalWidget: старі версії WBP_ScenarioSection без цих списків далі працюють. */
 	UPROPERTY(meta = (BindWidget, OptionalWidget = true))
 	TObjectPtr<UComboBoxString> ComboBoxTrackerAircraft;
 
-	/** Літак цілі; у режимах RecordTarget і Free — літак, яким керує пілот. */
+	/** Літак цілі в режимах відтворення: «Зі сценарію» — той, яким траєкторію записано, або конкретний літак. */
 	UPROPERTY(meta = (BindWidget, OptionalWidget = true))
 	TObjectPtr<UComboBoxString> ComboBoxTargetAircraft;
 
-	/** Режими відтворення: замінити записаний клас цілі на вибраний у ComboBoxTargetAircraft. */
+	/** Підпис і поле літака цілі; видимі лише в режимах відтворення. */
 	UPROPERTY(meta = (BindWidget, OptionalWidget = true))
-	TObjectPtr<UCheckBox> CheckBoxOverrideRecordedTarget;
+	TObjectPtr<UWidget> L_TargetAircraft_Box;
+
+	UPROPERTY(meta = (BindWidget, OptionalWidget = true))
+	TObjectPtr<UWidget> R_TargetAircraft_Box;
 
 protected:
 	virtual void OnSectionActivated_Implementation() override;
@@ -74,6 +77,7 @@ private:
 	void SyncFromGameMode();
 	void RefreshOffsetVisibility(ESimulatorMode Mode);
 	void RefreshTrajectoryNameVisibility(ESimulatorMode Mode);
+	void RefreshTargetAircraftVisibility();
 	void LoadAndApplySavedSettings();
 	void SaveCurrentSettings();
 
@@ -86,7 +90,6 @@ private:
 	UFUNCTION() void OnSensorsModeSelectionChanged(FString SelectedItem, ESelectInfo::Type SelectionType);
 	UFUNCTION() void OnTrackerAircraftSelectionChanged(FString SelectedItem, ESelectInfo::Type SelectionType);
 	UFUNCTION() void OnTargetAircraftSelectionChanged(FString SelectedItem, ESelectInfo::Type SelectionType);
-	UFUNCTION() void OnOverrideRecordedTargetChanged(bool bIsChecked);
 
 	static FString ModeToString(ESimulatorMode Mode);
 	static ESimulatorMode StringToMode(const FString& Str);
@@ -95,4 +98,5 @@ private:
 	static EOnboardTargetMode StringToOnboardTargetMode(const FString& Str);
 
 	static const FString ScenarioSaveSlotName;
+	static const FString TargetFromScenarioOption;
 };

@@ -24,7 +24,7 @@ TArray<FAircraftCatalogEntry> AircraftCatalog::GetAll()
 	{
 		const FString ClassName = Path.GetAssetName().ToString();
 		// Лише Blueprint-асети; SKEL_/REINST_ — службові класи редактора.
-		if (!Path.GetPackageName().ToString().StartsWith(TEXT("/Game/")) ||
+		if (!Path.GetPackageName().ToString().StartsWith(TEXT("/Game/Airplanes/")) ||
 			ClassName.StartsWith(TEXT("SKEL_")) || ClassName.StartsWith(TEXT("REINST_")))
 		{
 			continue;

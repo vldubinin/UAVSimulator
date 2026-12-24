@@ -32,6 +32,9 @@ class VisualLandmarks(Controller):
         self.waypoints = [tuple(wp) for wp in ctx.params.get("waypoints", [])]
         if not self.waypoints:
             raise ValueError("controller_params.waypoints порожній")
+        flags = ctx.manifest.get("sensor_flags")
+        if flags is not None and not (flags.get("camera") and (flags.get("custom_objects") or flags.get("cesium_objects"))):
+            raise ValueError("у меню Unreal вимкнено камеру або орієнтири (custom_objects / cesium_objects) — політ був би без зору")
         self.radius_m = float(ctx.params.get("waypoint_radius_m", 100.0))
         self.hfov_deg = float(ctx.params.get("camera_hfov_deg", 90.0))
         self.cruise_thrust = float(ctx.params.get("cruise_thrust", 0.70))

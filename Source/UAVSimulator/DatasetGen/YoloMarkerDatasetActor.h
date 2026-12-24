@@ -13,6 +13,7 @@ class ACesiumGeoreference;
 class ACesium3DTileset;
 class ACesiumCameraManager;
 class FJsonValue;
+class FJsonObject;
 
 /**
  * Інструмент-актор (редактор/рантайм) — аналог ADroneDatasetGeneratorActor для міток
@@ -286,7 +287,27 @@ public:
 	UFUNCTION(CallInEditor, Category = "Dataset")
 	void CancelGeneration();
 
+	/**
+	 * Запуск зі стенда. Params — властивості цього актора: "render_width" або "RenderWidth"; невідома назва
+	 * чи хибне значення — помилка. Діють лише на цей прохід, потім повертаються попередні.
+	 */
+	bool StartFromBench(const FJsonObject& Params, const FString& OutputDir, FString& OutError);
+
+	bool IsGenerating() const { return bRunning; }
+
+	/** state (idle | running | done | cancelled), shot, shots_total, saved, output_dir. */
+	TSharedRef<FJsonObject> DescribeProgress() const;
+
 private:
+	/** Значення властивостей до запуску зі стенда. */
+	TMap<FProperty*, TSharedPtr<FJsonValue>> BenchBackup;
+	void RestoreBenchParams();
+
+	/** Чому GenerateDataset() не почав прохід. */
+	FString LastStartError;
+	FString LastOutputDir;
+	FString LastState = TEXT("idle");
+
 	/** Одна поза камери для рендеру: який маркер є центром обходу і де саме
 	 *  розташована камера. */
 	struct FShot

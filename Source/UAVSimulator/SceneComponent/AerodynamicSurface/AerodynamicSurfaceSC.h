@@ -100,6 +100,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Configuration", meta = (DisplayName = "Симетрична поверхня"))
 		bool Mirror = false;
 
+	/** Підписи площі й відстані до центра мас біля кожної секції — лише у вікні редактора, у грі не видно. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Configuration", meta = (DisplayName = "Показувати підписи секцій"))
+		bool bShowSectionLabels = false;
+
 	/**
 	 * Застосовувати власний тангажний момент профілю (Cm з поляри).
 	 * За замовчуванням ВИМКНЕНО: поточні поляри (VSPAERO, CMytot без заданого Xcg) містять момент відносно

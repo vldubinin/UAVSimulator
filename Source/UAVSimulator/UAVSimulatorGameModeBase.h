@@ -22,9 +22,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Simulator")
 	ESimulatorMode CurrentSimulatorMode = ESimulatorMode::RecordTarget;
 
+	/** Літак цілі в режимах відтворення, якщо він не береться зі сценарію (bOverrideRecordedTargetClass). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Simulator")
 	TSubclassOf<AAirplane> TargetAirplaneClass;
 
+	/** Головний літак: апарат, що випробовується, а в RecordTarget і Free — літак, яким керує пілот. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Simulator")
 	TSubclassOf<AAirplane> TrackerAirplaneClass;
 
@@ -144,6 +146,9 @@ public:
 	/** Клас літака, записаний у сценарії поточної сесії (порожньо — не відтворення або старий запис). */
 	const FString& GetRecordedTargetClassPath() const { return RecordedTargetClassPath; }
 
+	/** Режими, у яких за записаною траєкторією летить ціль. */
+	bool IsPlaybackMode() const;
+
 	/** Звідки стартує апарат у поточному режимі: перший кадр запису (режими відтворення),
 	 *  точка старту з умов стенда або PlayerStart. false — сценарій не завантажився. */
 	bool GetPlannedStartTransform(FTransform& OutTransform, FString& OutError) const;
@@ -154,8 +159,6 @@ private:
 	bool StartSimulationImpl();
 
 	bool FailStart(const FString& Reason);
-
-	bool IsPlaybackMode() const;
 
 	UFlightScenarioSave* LoadScenario(FString& OutError) const;
 

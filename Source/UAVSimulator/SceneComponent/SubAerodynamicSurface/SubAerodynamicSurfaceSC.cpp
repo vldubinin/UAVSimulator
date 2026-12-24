@@ -65,6 +65,8 @@ void USubAerodynamicSurfaceSC::InitComponent(
 	AerodynamicDebugRenderer::DrawSurface(this, StartChord, EndChord, Start3DProfile, End3DProfile, SurfaceName);
 	AerodynamicDebugRenderer::DrawFlap(this, StartChord, EndChord, StartFlapPosition, EndFlapPosition, MinFlapAngle, MaxFlapAngle, SurfaceName);
 	AerodynamicDebugRenderer::DrawCrosshairs(this, CenterOfPressure, SurfaceName);
+	if (!bShowLabels) return;
+
 	// Мітка площі поверхні
 	AerodynamicDebugRenderer::DrawLabel(this,
 		FString::Printf(TEXT("Area: %f sm²"), SurfaceArea),
@@ -145,14 +147,25 @@ FAerodynamicForce USubAerodynamicSurfaceSC::CalculateForcesOnSubSurface(
 	// Захист від перерегулювання приводу: AerodynamicProfileLookup::FindProfile мовчки повертає
 	// nullptr (силу 0) якщо кут виходить за межі рядків таблиці.
 	PhysicalAngle = FMath::Clamp(PhysicalAngle, MinFlapAngle, MaxFlapAngle);
-	const int32 FlapAngle = FMath::RoundToInt(PhysicalAngle);
 
-	// Знаходимо профіль для поточного (фактичного) кута закрилка (nullptr якщо таблиця не задана)
-	FAerodynamicProfileRow* Profile = AerodynamicProfileLookup::FindProfile(AerodynamicTable, FlapAngle);
+	// Таблиця має рядки лише для цілих кутів. Між сусідніми рядками сили інтерполюються лінійно,
+	// інакше плавний рух керма змінював би їх стрибками на кожному градусі.
+	// Profile == nullptr, якщо таблиця не задана.
+	const int32 LowerFlapAngle = FMath::FloorToInt(PhysicalAngle);
+	const float FlapFraction   = PhysicalAngle - LowerFlapAngle;
+	FAerodynamicProfileRow* Profile     = AerodynamicProfileLookup::FindProfile(AerodynamicTable, LowerFlapAngle);
+	FAerodynamicProfileRow* NextProfile = FlapFraction > KINDA_SMALL_NUMBER
+		? AerodynamicProfileLookup::FindProfile(AerodynamicTable, LowerFlapAngle + 1)
+		: nullptr;
+	const auto Interpolate = [Profile, NextProfile, FlapFraction](auto&& Calculate)
+	{
+		const float Lower = Calculate(Profile);
+		return NextProfile ? FMath::Lerp(Lower, Calculate(NextProfile), FlapFraction) : Lower;
+	};
 
 	// Розраховуємо сили в Ньютонах, конвертуємо у внутрішні одиниці Unreal (kg·cm/s²)
-	float LiftPower   = UAerodynamicPhysicsLibrary::CalculateLift(AoA, DynamicPressure, WorldArea, Profile);
-	float DragPower   = UAerodynamicPhysicsLibrary::CalculateDrag(AoA, DynamicPressure, WorldArea, Profile);
+	float LiftPower   = Interpolate([&](FAerodynamicProfileRow* Row) { return UAerodynamicPhysicsLibrary::CalculateLift(AoA, DynamicPressure, WorldArea, Row); });
+	float DragPower   = Interpolate([&](FAerodynamicProfileRow* Row) { return UAerodynamicPhysicsLibrary::CalculateDrag(AoA, DynamicPressure, WorldArea, Row); });
 
 	// Тангажний момент (Н·м, + = кабрування в аеродинамічній конвенції).
 	// Cm у таблиці задано відносно ProfileMomentReferencePercent хорди, а сила прикладається в центрі тиску
@@ -162,7 +175,7 @@ FAerodynamicForce USubAerodynamicSurfaceSC::CalculateForcesOnSubSurface(
 	float TorquePower = 0.f;
 	if (bApplyProfilePitchingMoment && Profile)
 	{
-		const float RefMomentNm = UAerodynamicPhysicsLibrary::CalculateTorque(AoA, DynamicPressure, WorldArea, AverageChordLength, Profile);
+		const float RefMomentNm = Interpolate([&](FAerodynamicProfileRow* Row) { return UAerodynamicPhysicsLibrary::CalculateTorque(AoA, DynamicPressure, WorldArea, AverageChordLength, Row); });
 		const float LiftMomentTransferNm = LiftPower * AverageChordLength
 			* (CenterOfPressurePercent - ProfileMomentReferencePercent) / 100.f;
 		TorquePower = RefMomentNm + LiftMomentTransferNm;

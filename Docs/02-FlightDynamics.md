@@ -78,7 +78,8 @@ AirflowDirection, ControlState, bVisualizeForces, DeltaTime)`** за кадр:
    Min, Max, ControlState)` — **без завчасного округлення**.
 5. Якщо є `ControlSurface` — `PhysicalAngle = ControlSurface->Move(CommandedAngle,
    DeltaTime)` (перехідний процес приводу, див. нижче). Саме **фактичний**, а не
-   командний кут визначає силу. `Clamp` до `[Min, Max]`, тоді `RoundToInt`.
+   командний кут визначає силу. `Clamp` до `[Min, Max]`, а сили між рядками таблиці для сусідніх цілих
+   кутів інтерполюються лінійно.
 6. `AerodynamicProfileLookup::FindProfile(AerodynamicTable, FlapAngle)` — рядок
    `FLAP_{angle}_Deg`; `nullptr` (сили 0), якщо таблиця/рядок відсутні.
 7. `CalculateLift/Drag` (Н) → `NewtonsToKiloCentimeter` (1 Н = 100
@@ -172,7 +173,7 @@ Z=рискання), `IsMirror : bool`, `IsReverseDirection : bool`,
 | `EngineThrustOffsetLocal : FVector` | 0 | Точка прикладання тяги (лок. коорд.) |
 | `TargetThrottle` / `CurrentThrottle` | 0 | Ціль / фактичний газ (`CurrentThrottle` інерційно наздоганяє `TargetThrottle`) |
 | `CurrentThrustN` (`VisibleAnywhere`) | 0 | Фактична тяга цього тіку, **Н** (`MaxStaticThrust · CurrentThrottle · ThrustMultiplier / 100`); `0`, поки `CurrentThrottle ≤ 0.01`. Читається `AAirplane::GetThrustN()` для HUD |
-| `InitialSpeedMs` | 0 | Початкова швидкість при старті (задається як `SetPhysicsLinearVelocity` вперед) |
+| `InitialSpeedMs` («Стартова швидкість (м/с)», розділ «Старт») | 0 | Своя для кожного літака, у його Blueprint → `FlightDynamics` (задається як `SetPhysicsLinearVelocity` вперед) |
 
 ### VLM / вихоровий слід
 

@@ -1,4 +1,5 @@
 #include "YoloMarkerDatasetActor.h"
+#include "JsonObjectConverter.h"
 #include "UAVSimulator/UAVSimulator.h"
 
 #include "CesiumGeoreference.h"
@@ -68,7 +69,8 @@ void AYoloMarkerDatasetActor::GenerateDataset()
 {
 	if (bRunning)
 	{
-		UE_LOG(LogUAV, Warning, TEXT("YoloMarkerDataset: генерація вже триває"));
+		LastStartError = TEXT("генерація вже триває");
+		UE_LOG(LogUAV, Warning, TEXT("YoloMarkerDataset: %s"), *LastStartError);
 		return;
 	}
 
@@ -79,14 +81,16 @@ void AYoloMarkerDatasetActor::GenerateDataset()
 	// Поза Play актор не тікає: прохід не почався б, але налаштування тайлів на карті вже були б змінені.
 	if (!World->IsGameWorld())
 	{
-		UE_LOG(LogUAV, Warning, TEXT("YoloMarkerDataset: генерація працює лише під час Play"));
+		LastStartError = TEXT("генерація працює лише під час Play");
+		UE_LOG(LogUAV, Warning, TEXT("YoloMarkerDataset: %s"), *LastStartError);
 		return;
 	}
 
 	Georeference = ACesiumGeoreference::GetDefaultGeoreference(this);
 	if (!Georeference)
 	{
-		UE_LOG(LogUAV, Warning, TEXT("YoloMarkerDataset: не знайдено ACesiumGeoreference — запускай у Play-світі"));
+		LastStartError = TEXT("не знайдено ACesiumGeoreference — запускай у Play-світі");
+		UE_LOG(LogUAV, Warning, TEXT("YoloMarkerDataset: %s"), *LastStartError);
 		return;
 	}
 
@@ -105,7 +109,8 @@ void AYoloMarkerDatasetActor::GenerateDataset()
 
 	if (!LoadObjects() || Objects.Num() == 0)
 	{
-		UE_LOG(LogUAV, Warning, TEXT("YoloMarkerDataset: не завантажено жодного маркера"));
+		LastStartError = TEXT("не завантажено жодного маркера");
+		UE_LOG(LogUAV, Warning, TEXT("YoloMarkerDataset: %s"), *LastStartError);
 		return;
 	}
 
@@ -113,7 +118,8 @@ void AYoloMarkerDatasetActor::GenerateDataset()
 	BuildShots();
 	if (Shots.Num() == 0)
 	{
-		UE_LOG(LogUAV, Warning, TEXT("YoloMarkerDataset: список пострілів порожній — перевір параметри Sweep"));
+		LastStartError = TEXT("список пострілів порожній — перевір параметри Sweep");
+		UE_LOG(LogUAV, Warning, TEXT("YoloMarkerDataset: %s"), *LastStartError);
 		return;
 	}
 
@@ -157,6 +163,8 @@ void AYoloMarkerDatasetActor::GenerateDataset()
 	BeginTilesetCaptureMode();
 
 	bRunning = true;
+	LastState = TEXT("running");
+	LastOutputDir = OutputRootDir;
 	SetActorTickEnabled(true);
 
 	UE_LOG(LogUAV, Log, TEXT("YoloMarkerDataset: старт — %d маркерів, %d пострілів, вихід → %s"),
@@ -939,7 +947,7 @@ bool AYoloMarkerDatasetActor::SaveFrame(const TArray<FColor>& Pixels, const TArr
 		const float H  = Label.H / RenderHeight;
 		LabelText += FString::Printf(TEXT("%d %.6f %.6f %.6f %.6f\n"), Label.ClassId, Cx, Cy, W, H);
 	}
-	FFileHelper::SaveStringToFile(LabelText, *LabelPath);
+	FFileHelper::SaveStringToFile(LabelText, *LabelPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 
 	// ── Файл .meta.json для кадру (той самий порядок об'єктів, що й у .txt вище) —
 	//    відповідає схемі custom_objects_dataset, тож пайплайн позиціонування читає його як є ──
@@ -972,7 +980,7 @@ bool AYoloMarkerDatasetActor::SaveFrame(const TArray<FColor>& Pixels, const TArr
 		FString MetaOut;
 		TSharedRef<TJsonWriter<>> MetaWriter = TJsonWriterFactory<>::Create(&MetaOut);
 		FJsonSerializer::Serialize(Meta, MetaWriter);
-		FFileHelper::SaveStringToFile(MetaOut, *MetaPath);
+		FFileHelper::SaveStringToFile(MetaOut, *MetaPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 	}
 
 	// ── Гео-позиція камери для цього кадру → exp_geo_position.txt у момент запису ──
@@ -1112,7 +1120,7 @@ void AYoloMarkerDatasetActor::WriteDatasetYaml() const
 	Yaml += TEXT("# exp_geo_position.txt  — '<stem> <lat> <lon> <alt_m>' camera position per frame.\n");
 	Yaml += TEXT("# dataset.json          — richer per-frame camera pose + per-object world/camera coords.\n");
 
-	FFileHelper::SaveStringToFile(Yaml, *(OutputRootDir / TEXT("data.yaml")));
+	FFileHelper::SaveStringToFile(Yaml, *(OutputRootDir / TEXT("data.yaml")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 }
 
 void AYoloMarkerDatasetActor::WriteManifest() const
@@ -1155,7 +1163,7 @@ void AYoloMarkerDatasetActor::WriteManifest() const
 	FString Output;
 	TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&Output);
 	FJsonSerializer::Serialize(Root, Writer);
-	FFileHelper::SaveStringToFile(Output, *(OutputRootDir / TEXT("dataset.json")));
+	FFileHelper::SaveStringToFile(Output, *(OutputRootDir / TEXT("dataset.json")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 }
 
 void AYoloMarkerDatasetActor::WriteReferenceFiles() const
@@ -1168,7 +1176,7 @@ void AYoloMarkerDatasetActor::WriteReferenceFiles() const
 		FString Out;
 		TSharedRef<TJsonWriter<>> W = TJsonWriterFactory<>::Create(&Out);
 		FJsonSerializer::Serialize(C, W);
-		FFileHelper::SaveStringToFile(Out, *(OutputRootDir / TEXT("classes.json")));
+		FFileHelper::SaveStringToFile(Out, *(OutputRootDir / TEXT("classes.json")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 	}
 
 	// virtual_map.json : markerId -> { latitude, longitude } (для кожного маркера — центр,
@@ -1195,13 +1203,13 @@ void AYoloMarkerDatasetActor::WriteReferenceFiles() const
 		FString Out;
 		TSharedRef<TJsonWriter<>> W = TJsonWriterFactory<>::Create(&Out);
 		FJsonSerializer::Serialize(Map, W);
-		FFileHelper::SaveStringToFile(Out, *(OutputRootDir / TEXT("virtual_map.json")));
+		FFileHelper::SaveStringToFile(Out, *(OutputRootDir / TEXT("virtual_map.json")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 	}
 
 	// exp_geo_position.txt : "<frame_stem> <lat> <lon> <alt_m>" на кожен збережений кадр
 	FFileHelper::SaveStringToFile(
 		FString::Join(GeoPositionLines, TEXT("\n")),
-		*(OutputRootDir / TEXT("exp_geo_position.txt")));
+		*(OutputRootDir / TEXT("exp_geo_position.txt")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 }
 
 void AYoloMarkerDatasetActor::FinishGeneration(bool bCancelled)
@@ -1220,6 +1228,109 @@ void AYoloMarkerDatasetActor::FinishGeneration(bool bCancelled)
 	UE_LOG(LogUAV, Log, TEXT("YoloMarkerDataset: %s — збережено %d кадрів з %d спроб (%d заплановано) → %s"),
 		bCancelled ? TEXT("СКАСОВАНО") : TEXT("ГОТОВО"),
 		SavedFrameCount, AttemptedShotCount, Shots.Num(), *OutputRootDir);
+
+	LastState = bCancelled ? TEXT("cancelled") : TEXT("done");
+	RestoreBenchParams();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Запуск зі стенда (UTestSessionSubsystem: START_DATASET / DATASET_STATUS / CANCEL_DATASET)
+// ─────────────────────────────────────────────────────────────────────────────
+
+bool AYoloMarkerDatasetActor::StartFromBench(const FJsonObject& Params, const FString& OutputDir, FString& OutError)
+{
+	if (bRunning)
+	{
+		OutError = TEXT("dataset generation is already running");
+		return false;
+	}
+
+	const auto Normalize = [](const FString& Name) { return Name.Replace(TEXT("_"), TEXT("")).ToLower(); };
+	TMap<FString, FProperty*> Known;
+	for (TFieldIterator<FProperty> It(StaticClass(), EFieldIteratorFlags::ExcludeSuper); It; ++It)
+	{
+		if (!It->HasAnyPropertyFlags(CPF_Edit)) continue;
+		FString Name = It->GetName();
+		if (It->IsA<FBoolProperty>()) Name.RemoveFromStart(TEXT("b"), ESearchCase::CaseSensitive);
+		Known.Add(Normalize(Name), *It);
+	}
+
+	const auto Set = [this, &OutError](FProperty* Property, const TSharedPtr<FJsonValue>& Value, const FString& Name)
+	{
+		void* Address = Property->ContainerPtrToValuePtr<void>(this);
+		if (!BenchBackup.Contains(Property))
+			BenchBackup.Add(Property, FJsonObjectConverter::UPropertyToJsonValue(Property, Address));
+		if (Value.IsValid() && !Value->IsNull() && FJsonObjectConverter::JsonValueToUProperty(Value, Property, Address)) return true;
+		OutError = FString::Printf(TEXT("params.%s: invalid value"), *Name);
+		return false;
+	};
+
+	bool bOk = true;
+	for (const auto& Pair : Params.Values)
+	{
+		const FString Name(*Pair.Key);
+		FProperty* const* Property = Known.Find(Normalize(Name));
+		if (!Property || (*Property)->GetFName() == GET_MEMBER_NAME_CHECKED(AYoloMarkerDatasetActor, OutputRootDir))
+		{
+			OutError = FString::Printf(TEXT("params: unknown key '%s'"), *Name);
+			bOk = false;
+		}
+		else
+		{
+			bOk = Set(*Property, Pair.Value, Name);
+		}
+		if (!bOk) break;
+	}
+
+	// Межі з Details-панелі діють лише в редакторі, тож критичні перевіряємо тут.
+	if (bOk && (RenderWidth < 32 || RenderHeight < 32 || RenderWidth > 8192 || RenderHeight > 8192 ||
+		CameraFOV < 10.0f || CameraFOV > 150.0f || AzimuthStep < 1.0f || ElevationStep < 1.0f ||
+		OrbitRadiiMeters.Num() == 0 || OrbitRadiiMeters.ContainsByPredicate([](float R) { return R <= 0.0f; })))
+	{
+		OutError = TEXT("params: render size must be 32..8192, camera_fov 10..150, steps >= 1, orbit_radii_meters > 0");
+		bOk = false;
+	}
+	// Явно вказаний файл об'єктів не підміняємо резервним.
+	if (bOk && Params.HasField(TEXT("objects_source_file_path")) && !FPaths::FileExists(ObjectsSourceFilePath))
+	{
+		OutError = FString::Printf(TEXT("objects file not found: %s"), *ObjectsSourceFilePath);
+		bOk = false;
+	}
+
+	if (bOk)
+	{
+		FProperty* OutputProperty = Known.FindChecked(Normalize(TEXT("OutputRootDir")));
+		Set(OutputProperty, MakeShared<FJsonValueString>(OutputDir), TEXT("output_dir"));
+		LastStartError.Reset();
+		GenerateDataset();
+		if (!bRunning)
+		{
+			OutError = LastStartError.IsEmpty() ? TEXT("dataset generation did not start") : LastStartError;
+			bOk = false;
+		}
+	}
+	if (!bOk) RestoreBenchParams();
+	return bOk;
+}
+
+void AYoloMarkerDatasetActor::RestoreBenchParams()
+{
+	for (const TPair<FProperty*, TSharedPtr<FJsonValue>>& Pair : BenchBackup)
+	{
+		FJsonObjectConverter::JsonValueToUProperty(Pair.Value, Pair.Key, Pair.Key->ContainerPtrToValuePtr<void>(this));
+	}
+	BenchBackup.Reset();
+}
+
+TSharedRef<FJsonObject> AYoloMarkerDatasetActor::DescribeProgress() const
+{
+	TSharedRef<FJsonObject> R = MakeShared<FJsonObject>();
+	R->SetStringField(TEXT("state"), LastState);
+	R->SetNumberField(TEXT("shot"), ShotCursor);
+	R->SetNumberField(TEXT("shots_total"), Shots.Num());
+	R->SetNumberField(TEXT("saved"), SavedFrameCount);
+	R->SetStringField(TEXT("output_dir"), LastOutputDir);
+	return R;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

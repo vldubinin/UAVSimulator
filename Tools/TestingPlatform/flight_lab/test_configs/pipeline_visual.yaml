@@ -1,0 +1,23 @@
+# Приклад повного циклу: uavlab pipeline test_configs/pipeline_visual.yaml. Формат — uavlab/pipeline.py.
+# Кадрів: об'єкти × радіуси × (360 / azimuth_step) × кути підвищення. На карті 724 об'єкти, тож тут 724 × 1 × 4 × 2 = 5792.
+# Спершу запустіть pipeline_smoke.yaml: він за кілька хвилин перевіряє весь ланцюжок.
+name: visual_example
+out_dir: ../pipelines
+
+dataset:
+  params:
+    orbit_radii_meters: [200]
+    azimuth_step: 90
+    elevation_min_deg: 25
+    elevation_max_deg: 55
+    elevation_step: 30
+    randomize_camera_roll: true
+    random_seed: 1337
+
+train:
+  - id: yolov8n
+    model: ../../custom_objects_dataset/yolov8n.pt
+    args: {epochs: 100, imgsz: 640, batch: 8, patience: 20, seed: 0}
+
+series:
+  - series_visual_example.yaml

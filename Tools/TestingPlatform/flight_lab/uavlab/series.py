@@ -29,6 +29,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import statistics
 import time
 from pathlib import Path
@@ -54,10 +55,26 @@ def with_seed(cfg: dict, seed: int) -> dict:
     return out
 
 
+def substitute(value, variables: dict[str, str]):
+    """${назва} у рядках → значення. Невідома назва — помилка, щоб політ не пішов із чужими вагами."""
+    if isinstance(value, dict):
+        return {k: substitute(v, variables) for k, v in value.items()}
+    if isinstance(value, list):
+        return [substitute(v, variables) for v in value]
+    if isinstance(value, str):
+        def lookup(m):
+            if m[1] not in variables:
+                raise SystemExit(f"[uavlab series] невідома змінна ${{{m[1]}}}; є: {', '.join(variables) or 'жодної'}")
+            return variables[m[1]]
+        return re.sub(r"\$\{([^}]+)\}", lookup, value)
+    return value
+
+
 class Series:
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: str | Path, variables: Optional[dict[str, str]] = None,
+                 out_root: Optional[Path] = None) -> None:
         self.path = Path(path).resolve()
-        spec = yaml.safe_load(self.path.read_text(encoding="utf-8")) or {}
+        spec = substitute(yaml.safe_load(self.path.read_text(encoding="utf-8")) or {}, variables or {})
         known = {"name", "out_dir", "seeds", "max_attempts", "pause_s", "cells", "metrics"}
         if set(spec) - known:
             raise SystemExit(f"[uavlab series] невідомі ключі: {', '.join(sorted(set(spec) - known))}")
@@ -65,7 +82,7 @@ class Series:
         self.max_attempts = int(spec.get("max_attempts", 2))
         self.pause_s = float(spec.get("pause_s", 3.0))
         self.metrics: dict[str, str] = dict(spec.get("metrics") or {})
-        self.dir = (self.path.parent / spec.get("out_dir", "series") / spec.get("name", self.path.stem)).resolve()
+        self.dir = ((out_root or self.path.parent / spec.get("out_dir", "series")) / spec.get("name", self.path.stem)).resolve()
         self.cells = []
         for c in spec.get("cells") or []:
             if set(c) - {"id", "controller", "config", "set"} or not {"id", "controller", "config"} <= set(c):
@@ -137,6 +154,11 @@ class Series:
                     break
                 _log(f"  прогін недійсний: {row['invalid_reason']}")
         return self.report()
+
+    def missing(self) -> int:
+        """Скільки запланованих прогонів досі не мають дійсного результату."""
+        good = {(r["cell"], int(r["seed"])) for r in self.rows() if r["valid"] == "True"}
+        return sum((c["id"], s) not in good for c in self.cells for s in self.seeds)
 
     def _run_one(self, runner, cell: dict, seed: int, attempt: int, fingerprint: str) -> dict:
         from .analysis import analyze_session

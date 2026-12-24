@@ -82,7 +82,8 @@ def _run_version(controller: Path, config_path: Path, sessions_dir: Path, extra_
             if "t=" not in line:  # покрокові рядки телеметрії — лише в лог
                 print("    " + line.rstrip(), flush=True)
         proc.wait()
-    created = sorted(set(sessions_dir.glob("*")) - before, key=lambda p: p.stat().st_mtime) if sessions_dir.exists() else []
+    # лише теки: у серіях поруч лежить run.log, який часто змінюється останнім
+    created = sorted((p for p in set(sessions_dir.glob("*")) - before if p.is_dir()), key=lambda p: p.stat().st_mtime) if sessions_dir.exists() else []
     if proc.returncode != 0 or not created:
         return None
     return created[-1]

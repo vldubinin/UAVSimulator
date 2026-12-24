@@ -250,12 +250,13 @@ bool AUAVSimulatorGameModeBase::StartSimulationImpl()
 	{
 		return FailStart(Error);
 	}
-	if (bHasTracker && !TrackerAirplaneClass)
+	// Головний літак: апарат, що випробовується, або літак пілота в RecordTarget / Free.
+	if ((bHasTracker || !bPlayback) && !TrackerAirplaneClass)
 	{
-		return FailStart(TEXT("tracker aircraft is not selected"));
+		return FailStart(TEXT("main aircraft is not selected"));
 	}
 
-	TSubclassOf<AAirplane> TargetClass = TargetAirplaneClass;
+	TSubclassOf<AAirplane> TargetClass;
 	if (bPlayback)
 	{
 		const UFlightScenarioSave* Scenario = LoadScenario(Error);
@@ -263,10 +264,6 @@ bool AUAVSimulatorGameModeBase::StartSimulationImpl()
 		RecordedTargetClassPath = Scenario->AirplaneClassPath;
 		TargetClass = ResolvePlaybackTargetClass(*Scenario, Error);
 		if (!TargetClass) return FailStart(Error);
-	}
-	else if (!bHasTracker && !TargetClass) // RecordTarget / Free літають класом цілі
-	{
-		return FailStart(TEXT("target aircraft is not selected"));
 	}
 
 	// Повторно надсилаємо поточні налаштування (могли бути змінені через UI перед стартом).
@@ -313,7 +310,7 @@ bool AUAVSimulatorGameModeBase::StartSimulationImpl()
 		: nullptr;
 	// RecordTarget / Free: єдиний літак, керований пілотом.
 	AAirplane* Pilot = !bPlayback && !bHasTracker
-		? BeginSpawn(TargetClass, StartTransform, TEXT("Player"))
+		? BeginSpawn(TrackerAirplaneClass, StartTransform, TEXT("Player"))
 		: nullptr;
 
 	if (Tracker) Tracker->FinishSpawning(StartTransform);

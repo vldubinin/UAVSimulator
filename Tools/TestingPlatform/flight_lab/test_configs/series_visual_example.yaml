@@ -1,0 +1,11 @@
+# Серія для pipeline_visual.yaml: ${train.yolov8n} — ваги, навчені на попередньому кроці.
+name: visual_example
+seeds: [1, 2, 3]
+cells:
+  - id: yolov8n
+    controller: ../examples/visual_landmarks.py
+    config: visual_landmarks.yaml
+    set: {aircraft: {tracker: Cessna_172_NewPolars}, controller_params: {weights: "${train.yolov8n}"}}
+metrics:
+  points: controller_logs.waypoints_reached.max
+  error_m: position_estimate.filtered.total_m.rms

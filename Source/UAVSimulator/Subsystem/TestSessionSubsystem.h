@@ -30,6 +30,8 @@ class AUAVSimulatorGameModeBase;
  *    "target_class", "override_recorded_target_class", "target_spawn_offset_m",
  *    "lockstep":{"latency_s":0.1,"timeout_s":60} — покроковий режим (потребує fixed_step_s).
  *      {"command":"LIST_AIRCRAFT"}                → {"ok":true,"aircraft":["Cessna_172",...]}
+ *      {"command":"START_DATASET","output_dir":"C:/..","params":{...}} / {"command":"DATASET_STATUS"} /
+ *         {"command":"CANCEL_DATASET"} → генерація датасету (AYoloMarkerDatasetActor); під час неї польоту немає
  *      {"command":"SET_CONDITIONS","conditions":{...}} / {"command":"RESET_CONDITIONS"} → умови середовища
  *      {"command":"PREPARE","mode":..,"scenario_slot":..,"conditions":{...}} → умови + завантаження тайлів
  *         у точці старту; готовність — STATUS → "tiles":{"ready":bool,"progress":0..100}; далі START

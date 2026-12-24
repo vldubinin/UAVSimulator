@@ -71,12 +71,12 @@
 
 | Режим | DisplayName | Спавн | Опис |
 |-------|-------------|-------|------|
-| `RecordTarget` | Record Target | 1× `TargetAirplaneClass`, тег `Player` | `UFlightRecorderComponent` + `StartRecording()`. `USensorBusComponent::IsEnabledSensors` повертає `false` — шина мовчить під час запису |
+| `RecordTarget` | Record Target | 1× `TrackerAirplaneClass`, тег `Player` | `UFlightRecorderComponent` + `StartRecording()`. `USensorBusComponent::IsEnabledSensors` повертає `false` — шина мовчить під час запису |
 | `PlaybackAndTrack` | Playback and Track | ціль (`Target`) + трекер (`Player`) | Трекер на `(InitialRotation, InitialLocation)`, ціль на `+ Offset`. Ціль: `UFlightPlaybackComponent` з offset. PC опановує трекер. Шина активна лише для `Player` |
 | `PlaybackAndAutoTrack` | Playback and Auto Track | ціль (`Target`) + трекер (`AutoTracker`) | Як вище, + на трекері `AttitudeControl->CommandEndpoint = AttitudeCommandEndpoint`; `ActivateAutopilot()`. PC опановує трекер |
 | `AutoTrack` | Auto Track | лише трекер на `PlayerStart`, тег `AutoTracker` | Без цілі й без відтворення. Автопілот активовано (уставки атитюду ззовні по ZMQ). PC опановує |
 | `Playback` | Playback | лише ціль (`Target`) | `UFlightPlaybackComponent` без offset. PC нікого не опановує |
-| `Free` | Free | 1× `TargetAirplaneClass`, тег `Player` | Вільний ручний політ. PC опановує |
+| `Free` | Free | 1× `TrackerAirplaneClass`, тег `Player` | Вільний ручний політ. PC опановує |
 
 Після спавну всіх акторів GameMode робить `UpdateCameraSettings()` +
 `UpdateVisualSettings()` + `UpdateSensorSettings()` + `UpdateEWSettings()` +

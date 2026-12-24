@@ -133,12 +133,12 @@ All Niagara effects (`NS_VLMFlow` wake, `NS_Rain`, `NS_StreetLights`: purpose, U
 
 | Mode | Spawns | Tags | Notes |
 |------|--------|------|-------|
-| `RecordTarget` | 1× `TargetAirplaneClass` | `Player` | dynamic `UFlightRecorderComponent` + `StartRecording()`; sensor bus stays silent (`IsEnabledSensors` → false) |
+| `RecordTarget` | 1× `TrackerAirplaneClass` | `Player` | dynamic `UFlightRecorderComponent` + `StartRecording()`; sensor bus stays silent (`IsEnabledSensors` → false) |
 | `PlaybackAndTrack` | target + tracker | target `Target`, tracker `Player` | target gets `UFlightPlaybackComponent` (offset `InitialRotation.Vector() * TargetSpawnOffsetDistance`); PC possesses tracker |
 | `PlaybackAndAutoTrack` | target + tracker | target `Target`, tracker `AutoTracker` | as above + `tracker.AttitudeControl->CommandEndpoint = AttitudeCommandEndpoint; ActivateAutopilot()` |
 | `AutoTrack` | tracker only at `PlayerStart` | `AutoTracker` | no target, no playback; autopilot activated (ZMQ attitude targets from outside); PC possesses |
 | `Playback` | target only | `Target` | `UFlightPlaybackComponent`, no offset; PC possesses nobody |
-| `Free` | 1× `TargetAirplaneClass` | `Player` | free manual flight; PC possesses |
+| `Free` | 1× `TrackerAirplaneClass` | `Player` | free manual flight; PC possesses |
 
 After spawning, `StartSimulation()` calls `UpdateCameraSettings()` + `UpdateVisualSettings()` + `UpdateSensorSettings()` so every airplane's `BeginPlay` has already subscribed before the first broadcast.
 

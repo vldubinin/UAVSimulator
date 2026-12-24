@@ -28,12 +28,12 @@ namespace
 	// Рядки опцій ComboBoxStreetLightsDataSource <-> EStreetLightsDataSource.
 	FString StreetLightsDataSourceToString(EStreetLightsDataSource Source)
 	{
-		return Source == EStreetLightsDataSource::Cesium ? TEXT("Cesium") : TEXT("Custom");
+		return Source == EStreetLightsDataSource::Cesium ? TEXT("Cesium") : TEXT("Власні дані");
 	}
 
 	EStreetLightsDataSource StringToStreetLightsDataSource(const FString& Option)
 	{
-		return Option == TEXT("Cesium") ? EStreetLightsDataSource::Cesium : EStreetLightsDataSource::Custom;
+		return Option == StreetLightsDataSourceToString(EStreetLightsDataSource::Cesium) ? EStreetLightsDataSource::Cesium : EStreetLightsDataSource::Custom;
 	}
 }
 

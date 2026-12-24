@@ -1,0 +1,11 @@
+# Серія для pipeline_smoke.yaml
+name: smoke
+seeds: [1]
+max_attempts: 1
+cells:
+  - id: smoke
+    controller: ../examples/visual_landmarks.py
+    config: visual_landmarks.yaml
+    set: {aircraft: {tracker: Cessna_172_NewPolars}, controller_params: {weights: "${train.smoke}"}, stop: {time_limit_s: 20}}
+metrics:
+  landmarks_visible: controller_logs.landmarks_visible.max

@@ -13,7 +13,7 @@ struct FAircraftCatalogEntry
 };
 
 /**
- * Перелік усіх Blueprint-класів, похідних від AAirplane, що є в Content. Джерело — реєстр
+ * Перелік усіх Blueprint-класів, похідних від AAirplane, у папці Content/Airplanes. Джерело — реєстр
  * асетів, тож новий літак з'являється у списках меню і в протоколі стенда без правок коду.
  */
 namespace AircraftCatalog

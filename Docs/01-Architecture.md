@@ -255,12 +255,12 @@ AAirplane::Tick
 
 | Режим | Що спавнить | Теги | Особливе |
 |-------|-------------|------|----------|
-| `RecordTarget` | 1× `TargetAirplaneClass` | `Player` | Динамічно додає `UFlightRecorderComponent` (`SaveSlotName = ScenarioSlotName`), `StartRecording()` |
+| `RecordTarget` | 1× `TrackerAirplaneClass` | `Player` | Динамічно додає `UFlightRecorderComponent` (`SaveSlotName = ScenarioSlotName`), `StartRecording()` |
 | `PlaybackAndTrack` | ціль + трекер | ціль `Target`, трекер `Player` | Ціль отримує `UFlightPlaybackComponent` (offset = `InitialRotation.Vector() * TargetSpawnOffsetDistance`); PC опановує трекер |
 | `PlaybackAndAutoTrack` | ціль + трекер | ціль `Target`, трекер `AutoTracker` | Як вище, але на трекері `AttitudeControl->CommandEndpoint = AttitudeCommandEndpoint; ActivateAutopilot()` |
 | `AutoTrack` | лише трекер на `PlayerStart` | `AutoTracker` | Без цілі й без відтворення; автопілот активовано, PC опановує трекер |
 | `Playback` | лише ціль | `Target` | `UFlightPlaybackComponent` без offset; PC нікого не опановує |
-| `Free` | 1× `TargetAirplaneClass` | `Player` | PC опановує; вільний ручний політ |
+| `Free` | 1× `TrackerAirplaneClass` | `Player` | PC опановує; вільний ручний політ |
 
 Завантаження сценарію: `UGameplayStatics::LoadGameFromSlot(ScenarioSlotName, 0)` →
 `UFlightScenarioSave`. Якщо `FlightFrames` порожній — режим тихо не спавнить нічого.

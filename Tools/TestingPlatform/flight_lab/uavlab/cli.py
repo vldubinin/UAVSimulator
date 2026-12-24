@@ -6,6 +6,9 @@ uavlab improve --resume <improve/<run_id>> [--max-iterations N] [--max-cost USD]
 uavlab apply <improve/<run_id>>
 uavlab series <series.yaml> [--report]
 uavlab aircraft
+uavlab dataset <dataset.yaml>
+uavlab train <train.yaml>
+uavlab pipeline <pipeline.yaml>
 """
 
 from __future__ import annotations
@@ -62,6 +65,10 @@ def main(argv=None) -> int:
 
     sub.add_parser("aircraft", help="перелік літаків, доступних у запущеному Unreal")
 
+    for name, text in (("dataset", "згенерувати датасет детектора в Unreal"), ("train", "навчити детектор YOLO"),
+                       ("pipeline", "датасет → навчання → серії польотів однією командою")):
+        sub.add_parser(name, help=text).add_argument("config", help="YAML-опис (формат — uavlab/%s.py)" % name)
+
     ap = sub.add_parser("apply", help="перенести найкращу версію improve в оригінальні файли")
     ap.add_argument("run_dir")
 
@@ -108,6 +115,24 @@ def main(argv=None) -> int:
 
         series = Series(args.series)
         print(series.report() if args.report else series.run())
+        return 0
+
+    if args.cmd == "dataset":
+        from .dataset import generate, load_spec
+
+        print(generate(load_spec(args.config))["data_yaml"])
+        return 0
+
+    if args.cmd == "train":
+        from .train import load_spec, train
+
+        print(train(load_spec(args.config))["weights"])
+        return 0
+
+    if args.cmd == "pipeline":
+        from .pipeline import Pipeline
+
+        print("\n".join(str(p) for p in Pipeline(args.config).run()))
         return 0
 
     if args.cmd == "aircraft":

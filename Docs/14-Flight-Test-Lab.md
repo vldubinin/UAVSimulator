@@ -155,6 +155,7 @@ analysis:
 | `{"command":"SET_AUTOPILOT_PID","pid_overrides":{"roll":{"kp":3}}}` | PID автопілота всіх активних літаків **на час сесії** (Blueprint не змінюється); оновлює маніфест, подія `pid_changed`; відповідь `applied_to` |
 
 | `{"command":"LIST_AIRCRAFT"}` | `aircraft` — імена Blueprint-нащадків `AAirplane` (`Util/AircraftCatalog`) |
+| `{"command":"START_DATASET","output_dir","params"}` / `DATASET_STATUS` / `CANCEL_DATASET` | генерація датасету детектора; відповідь `state` (idle, running, done, cancelled), `shot`, `shots_total`, `saved`, `output_dir`. Під час неї `START`, `PREPARE` і зміна умов відхиляються |
 | `{"command":"SET_CONDITIONS","conditions":{...}}` / `RESET_CONDITIONS` | умови середовища (нижче) / повернення налаштувань меню |
 | `{"command":"PREPARE","mode","scenario_slot","conditions"}` | застосовує умови й починає довантаження тайлів Cesium у точці старту; готовність — `STATUS.tiles {warmup_active, ready, progress}` |
 
@@ -296,6 +297,16 @@ ground truth: `horizontal_m`, `vertical_m`, `total_m` (rms, median, p95, max), `
 продовжується тією самою командою. Недійсні прогони (немає сесії, відставання фізики, втрата зв'язку)
 повторюються до `max_attempts` і до зведення не входять. Якщо алгоритм чи конфіг змінився після початку
 серії, запуск відхиляється.
+
+## Автоматичний експеримент: `uavlab dataset`, `train`, `pipeline`
+
+- `uavlab dataset dataset.yaml` — генерує датасет в Unreal (потрібен режим Play). `params` — властивості
+  `AYoloMarkerDatasetActor` у snake_case; після генерації повертаються налаштування меню.
+- `uavlab train train.yaml` — навчає YOLO в окремому процесі. Перерване навчання продовжується.
+- `uavlab pipeline pipeline.yaml` — датасет → навчання одного чи кількох детекторів → серії польотів. Завершені
+  кроки під час повторного запуску пропускаються. У файлах серій `${train.<id>}` — шлях до навчених ваг.
+
+Формати файлів — на початку `uavlab/dataset.py`, `train.py`, `pipeline.py`. Приклад — `test_configs/pipeline_visual.yaml`.
 
 ## Жива карта: `--map`
 

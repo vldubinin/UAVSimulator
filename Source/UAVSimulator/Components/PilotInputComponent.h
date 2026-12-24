@@ -66,6 +66,19 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Pilot Input|Throttle")
 	float Throttle01 = 0.f;
 
+	/**
+	 * Тример руля висоти: зміщує нейтраль, щоб літак сам тримав потрібну швидкість. Частка повного ходу
+	 * руля, + — ніс угору. Значення в Blueprint — стартове; у польоті його змінює пілот.
+	 * Діє лише в ручному керуванні: автопілот сам знаходить потрібний кут.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Старт",
+		meta = (DisplayName = "Тример руля висоти (−1…1, + ніс угору)", ClampMin = "-1.0", ClampMax = "1.0"))
+	float ElevatorTrim = 0.f;
+
+	/** Частка ходу руля за секунду, поки натиснуто клавішу тримера. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Pilot Input", meta = (DisplayName = "Швидкість тримера", ClampMin = "0.0"))
+	float TrimRampRate = 0.1f;
+
 	/** Друкувати в лог активний тир, зведені осі та Throttle01 щотіку (LogUAV) + вивід на екран. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Pilot Input")
 	bool bLogInputDebug = false;

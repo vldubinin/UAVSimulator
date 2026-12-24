@@ -19,8 +19,9 @@ void UKeyboardPilotInputComponent::BindInput(UInputComponent* InputComponent)
 	InputComponent->BindAxis(TEXT("KbdPitch"),    this, &UKeyboardPilotInputComponent::OnPitch);
 	InputComponent->BindAxis(TEXT("KbdYaw"),      this, &UKeyboardPilotInputComponent::OnYaw);
 	InputComponent->BindAxis(TEXT("KbdThrottle"), this, &UKeyboardPilotInputComponent::OnThrottle);
+	InputComponent->BindAxis(TEXT("KbdTrim"),     this, &UKeyboardPilotInputComponent::OnTrim);
 
-	UE_LOG(LogUAV, Log, TEXT("KeyboardPilotInputComponent::BindInput — прив'язано осі Kbd{Roll,Pitch,Yaw,Throttle}"));
+	UE_LOG(LogUAV, Log, TEXT("KeyboardPilotInputComponent::BindInput — прив'язано осі Kbd{Roll,Pitch,Yaw,Throttle,Trim}"));
 }
 
 bool UKeyboardPilotInputComponent::GetPilotCommand(FPilotCommand& OutCommand)
@@ -31,9 +32,11 @@ bool UKeyboardPilotInputComponent::GetPilotCommand(FPilotCommand& OutCommand)
 	OutCommand.Yaw              = RawYaw;
 	OutCommand.ThrottleRate     = RawThrottle;
 	OutCommand.ThrottleAbsolute = -1.f;
+	OutCommand.TrimRate         = RawTrim;
 	OutCommand.bHasInput =
 		!FMath::IsNearlyZero(RawRoll) || !FMath::IsNearlyZero(RawPitch) ||
-		!FMath::IsNearlyZero(RawYaw)  || !FMath::IsNearlyZero(RawThrottle);
+		!FMath::IsNearlyZero(RawYaw)  || !FMath::IsNearlyZero(RawThrottle) ||
+		!FMath::IsNearlyZero(RawTrim);
 
 	return OutCommand.bHasInput;
 }

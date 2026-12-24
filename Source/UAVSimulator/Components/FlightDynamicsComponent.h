@@ -97,8 +97,9 @@ public:
 		meta = (ToolTip = "Друкувати в лог справжню швидкість, тягу та баланс сил кожні 0.5 с (LogUAV)"))
 	bool bLogFlightDebug = true;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Simulation Settings",
-		meta = (ToolTip = "Початкова швидкість літака при старті симуляції (м/с)"))
+	/** Своя для кожного літака: задається в його Blueprint. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Старт",
+		meta = (DisplayName = "Стартова швидкість (м/с)", ClampMin = "0.0", ToolTip = "Швидкість уперед, з якою літак починає політ. 0 — старт із місця."))
 	float InitialSpeedMs = 0.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Engine")

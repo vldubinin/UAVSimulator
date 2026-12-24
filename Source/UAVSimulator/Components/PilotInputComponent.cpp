@@ -82,6 +82,7 @@ void UPilotInputComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 
 	// 1. Зібрати команди активних джерел найвищого активного тиру.
 	int32 MaxPrio = MIN_int32;
+	bool bAutopilotEnabled = false;
 	TArray<FPilotCommand, TInlineAllocator<4>> Active;
 	for (const TWeakObjectPtr<UActorComponent>& Weak : ResolvedSources)
 	{
@@ -90,6 +91,8 @@ void UPilotInputComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 
 		IPilotInputSource* Source = Cast<IPilotInputSource>(Comp);
 		if (!Source || !Source->bInputSourceEnabled) continue;
+
+		bAutopilotEnabled |= Source->GetInputSourcePriority() > 0;
 
 		FPilotCommand Cmd;
 		if (!Source->GetPilotCommand(Cmd) || !Cmd.bHasInput) continue;
@@ -100,13 +103,14 @@ void UPilotInputComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 	}
 
 	// 2. Звести (сума з обмеженням у межах тиру).
-	float Roll = 0.f, Pitch = 0.f, Yaw = 0.f, ThrRate = 0.f, ThrAbs = -1.f;
+	float Roll = 0.f, Pitch = 0.f, Yaw = 0.f, ThrRate = 0.f, ThrAbs = -1.f, TrimRate = 0.f;
 	for (const FPilotCommand& Cmd : Active)
 	{
 		Roll    += Cmd.Roll;
 		Pitch   += Cmd.Pitch;
 		Yaw     += Cmd.Yaw;
 		ThrRate += Cmd.ThrottleRate;
+		TrimRate += Cmd.TrimRate;
 		if (Cmd.ThrottleAbsolute >= 0.f) ThrAbs = Cmd.ThrottleAbsolute;
 	}
 	Roll  = FMath::Clamp(Roll,  -1.f, 1.f);
@@ -117,6 +121,21 @@ void UPilotInputComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 	// його інвертувати не можна. Через ексклюзивність тиру Active містить АБО людські джерела, АБО
 	// автопілот, ніколи разом, тож перевірки MaxPrio достатньо.
 	if (bInvertPitch && MaxPrio == 0) Pitch = -Pitch;
+
+	// Тример: лише ручне керування. Додатна команда руля опускає ніс, тож тример віднімається.
+	if (!bAutopilotEnabled)
+	{
+		if (!FMath::IsNearlyZero(TrimRate))
+		{
+			ElevatorTrim = FMath::Clamp(ElevatorTrim + FMath::Clamp(TrimRate, -1.f, 1.f) * TrimRampRate * DeltaTime, -1.f, 1.f);
+			if (GEngine)
+			{
+				GEngine->AddOnScreenDebugMessage((uint64)GetUniqueID(), 1.5f, FColor::White,
+					FString::Printf(TEXT("Тример руля висоти: %+.0f %%"), ElevatorTrim * 100.f));
+			}
+		}
+		Pitch = FMath::Clamp(Pitch - ElevatorTrim, -1.f, 1.f);
+	}
 
 	// 3. Газ.
 	if (ThrAbs >= 0.f)

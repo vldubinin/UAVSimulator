@@ -33,6 +33,10 @@ struct UAVSIMULATOR_API FPilotCommand
 	UPROPERTY(BlueprintReadOnly)
 	float ThrottleAbsolute = -1.f;
 
+	/** Швидкість зміни тримера руля висоти [-1, 1]: + — ніс угору. */
+	UPROPERTY(BlueprintReadOnly)
+	float TrimRate = 0.f;
+
 	/** true, якщо джерело справді щось дає цього кадру (інакше координатор його ігнорує). */
 	UPROPERTY(BlueprintReadOnly)
 	bool bHasInput = false;

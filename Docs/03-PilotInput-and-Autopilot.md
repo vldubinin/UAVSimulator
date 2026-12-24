@@ -62,6 +62,9 @@
    `[-1, 1]`. `ThrottleRate` теж підсумовується; `ThrottleAbsolute` береться
    останній `≥ 0`.
 3. **Інверсія тангажу** — `if (bInvertPitch && MaxPrio == 0) Pitch = -Pitch`.
+   **Тример** — `Pitch -= ElevatorTrim` (частка ходу руля, + ніс угору), лише коли автопілот не ввімкнено.
+   Стартове значення своє для кожного літака (Blueprint → `PilotInput` → «Старт»); у польоті його змінюють
+   PageUp (ніс угору) / PageDown (ніс униз) зі швидкістю `TrimRampRate`.
    Через ексклюзивність тиру `Active` містить АБО людські джерела, АБО автопілот.
 4. **Газ.** Якщо `ThrAbs ≥ 0` → `Throttle01 = Clamp(ThrAbs)`. Інакше за
    `ThrottleModel`: `Absolute` → `Clamp(ThrRate·0.5 + 0.5)`; `Incremental` →
@@ -78,7 +81,7 @@
 тікає** — legacy `BindAxis`-делегати спрацьовують під час обробки вводу актора,
 кешуючи сирі значення (`RawRoll/Pitch/Yaw/Throttle`, 0 коли клавішу відпущено).
 
-`BindInput` прив'язує `KbdRoll`, `KbdPitch`, `KbdYaw`, `KbdThrottle`
+`BindInput` прив'язує `KbdRoll`, `KbdPitch`, `KbdYaw`, `KbdThrottle`, `KbdTrim`
 (`Config/DefaultInput.ini`). `GetPilotCommand` — прямий прохід без deadzone/expo
 (клавіатура вже дає чіткі ±1/0).
 

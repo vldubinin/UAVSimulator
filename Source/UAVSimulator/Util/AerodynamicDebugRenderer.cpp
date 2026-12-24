@@ -80,6 +80,7 @@ void AerodynamicDebugRenderer::DrawLabel(USceneComponent* Parent,
 	Label->SetTextRenderColor(Color);
 	Label->SetRelativeLocationAndRotation(Point + Offset, Rotator);
 	Label->SetText(FText::FromString(*Text));
+	Label->SetHiddenInGame(true); // підпис для редактора: у кадрах камери й датасетах його бути не має
 }
 
 void AerodynamicDebugRenderer::DrawForceArrow(const UWorld* World,

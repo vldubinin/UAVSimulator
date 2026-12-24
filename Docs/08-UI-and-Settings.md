@@ -58,14 +58,22 @@
 
 Слот `ScenarioSettings` → `UScenarioSettingsSave`.
 
-- `ComboBoxMode` — вибір `ESimulatorMode` (`ModeToString`/`StringToMode`).
+- `ComboBoxMode` — вибір `ESimulatorMode` (`ModeToString`/`StringToMode`). Підписи в меню: «Запис траєкторії»
+  (`RecordTarget`), «Відтворення та супровід» (`PlaybackAndTrack`), «Відтворення та автопілот»
+  (`PlaybackAndAutoTrack`), «Автопілот» (`AutoTrack`), «Відтворення» (`Playback`), «Вільний політ» (`Free`).
+  Підпис — лише текст меню: у збереженнях і протоколі стенда діють значення enum.
 - `EditableTextTrajectoryName` / `TrajectoryName` — `ScenarioSlotName` (ім'я
   траєкторії; ховається для `RecordTarget` — `RefreshTrajectoryNameVisibility`).
 - `PanelOffsetDistance` / `SpinBoxOffsetDistance` / `TargetOffsetDistanceText` —
   `TargetSpawnOffsetDistance`; панель ховається для `RecordTarget`
   (`RefreshOffsetVisibility`).
+- `ComboBoxTrackerAircraft` («Літак головний») — `TrackerAirplaneClass`: апарат, що випробовується, а в
+  `RecordTarget` і `Free` — літак пілота. Перелік — Blueprint-літаки з `Content/Airplanes` (`AircraftCatalog`).
+- `ComboBoxTargetAircraft` («Літак ціль») — «Зі сценарію» (`bOverrideRecordedTargetClass = false`, ціль летить
+  записаним літаком) або конкретний літак (`true` + `TargetAirplaneClass`; рух лишається записаним). Рядок видно
+  лише в режимах відтворення (`RefreshTargetAircraftVisibility`).
 - `ComboBoxOnboardCameraMode` — `OnboardCameraMode` (`EOnboardTargetMode`:
-  Drone / Target / None).
+  `Drone` «Літак головний» / `Target` «Літак ціль» / `None` «Вимкнено»).
 - `ComboBoxSensorsMode` — `SensorsMode`.
 
 ### `USensorsSectionWidget`
