@@ -1,7 +1,12 @@
 """
-Алгоритм візуальної навігації за орієнтирами на стенді: YOLO -> зіставлення з відомими точками ->
-PnP -> згладжування -> visual_autopilote/autopilote.py. Логіка алгоритму не змінена; тут лише
-адаптер «Observation -> Command» і перемикання точок маршруту.
+Алгоритм візуальної навігації за орієнтирами на стенді: YOLO -> зіставлення з картою орієнтирів ->
+PnP -> згладжування -> visual_autopilote/autopilote.py. Тут адаптер «Observation -> Command» і
+перемикання точок маршруту.
+
+Де орієнтир має бути в кадрі, алгоритм рахує сам: проєктує карту (landmark_map) з власної оцінки пози
+(landmark_pnp.PoseTracker). Топіки cesium_objects / custom_objects, пікселі яких симулятор рахує зі
+справжнього положення камери, не використовуються. На старті поза відома: controller_params.start_pose.
+Висоти маршруту й оцінки — над землею (рівень орієнтирів = ground_altitude_m над еліпсоїдом).
 
 Відмінність від uav_fly_test.py: детектор працює синхронно, а оцінка положення рахується один раз
 на кожен НОВИЙ кадр. Затримку обробки задає стенд (simulation.lockstep.latency_s), тож вона не
@@ -14,15 +19,18 @@ import math
 import sys
 from pathlib import Path
 
+import uavlab
 from uavlab import Command, Controller
 
-VISUAL_DIR = Path(__file__).resolve().parents[2] / "custom_objects_dataset" / "visual_autopilote"
+# Від пакета стенда, а не від цього файлу: uavlab improve запускає копію алгоритму з іншої теки.
+TOOLS_DIR = Path(uavlab.__file__).resolve().parents[2]
+VISUAL_DIR = TOOLS_DIR / "custom_objects_dataset" / "visual_autopilote"
 sys.path.append(str(VISUAL_DIR))  # append: копії модулів поруч (uavlab improve) мають пріоритет
 import autopilote  # noqa: E402
 import landmark_pnp as vision  # noqa: E402
 from common import latlon_to_local_m  # noqa: E402
 
-LANDMARK_TOPICS = ("cesium_objects", "custom_objects")
+DEFAULT_MAP = TOOLS_DIR / "attitude_control" / "marker" / "map_objects.json"
 
 
 class VisualLandmarks(Controller):
@@ -33,8 +41,14 @@ class VisualLandmarks(Controller):
         if not self.waypoints:
             raise ValueError("controller_params.waypoints порожній")
         flags = ctx.manifest.get("sensor_flags")
-        if flags is not None and not (flags.get("camera") and (flags.get("custom_objects") or flags.get("cesium_objects"))):
-            raise ValueError("у меню Unreal вимкнено камеру або орієнтири (custom_objects / cesium_objects) — політ був би без зору")
+        if flags is not None and not flags.get("camera"):
+            raise ValueError("у меню Unreal вимкнено камеру — політ був би без зору")
+        start = ctx.params.get("start_pose") or {}
+        missing = [k for k in ("latitude", "longitude", "altitude", "heading_deg") if k not in start]
+        if missing:
+            raise ValueError(f"controller_params.start_pose: немає {', '.join(missing)}")
+        self.start_pose = {k: float(v) for k, v in start.items()}
+        self.ground_m = float(ctx.params.get("ground_altitude_m", 0.0))
         self.radius_m = float(ctx.params.get("waypoint_radius_m", 100.0))
         self.hfov_deg = float(ctx.params.get("camera_hfov_deg", 90.0))
         self.cruise_thrust = float(ctx.params.get("cruise_thrust", 0.70))
@@ -44,8 +58,9 @@ class VisualLandmarks(Controller):
 
         self.autopilot = autopilote.Autopilote()
         self.smoother = vision.PoseSmoother()
+        self.landmarks = vision.LandmarkMap.load(ctx.params.get("landmark_map") or DEFAULT_MAP)
+        self.tracker = None        # створюється на першому кроці: потрібен час симуляції
         self.index = 0
-        self.reference = None      # опорна точка локальної площини: центр перших видимих орієнтирів
         self.frame_shape = None
         self.last_frame = None
 
@@ -72,44 +87,43 @@ class VisualLandmarks(Controller):
             return [(int(c), p, tuple(b)) for c, p, b in zip(boxes.cls.tolist(), boxes.conf.tolist(), boxes.xyxy.tolist())]
         return detect
 
-    def _locate(self, obs, landmarks):
-        """(сирий фікс, згладжений фікс, кількість детекцій, кількість зіставлень) за поточним кадром."""
+    def _locate(self, obs):
+        """(сирий фікс, згладжений фікс, кількість детекцій) за поточним кадром."""
         frame = obs.camera
         if self.frame_shape != frame.shape:
             self.frame_shape = frame.shape
             vision.configure_camera(frame.shape[1], frame.shape[0], self.hfov_deg)
-        matches = vision.build_matches(self.detect(frame), landmarks)
-        matched = sum(m[-1] is not None for m in matches)
-        raw = vision.estimate_drone_position(matches, *self.reference)
-        return raw, self.smoother.update(raw, obs.t) if raw is not None else None, len(matches), matched
+        detections = self.detect(frame)
+        raw = self.tracker.update(detections, obs.t)
+        return raw, self.smoother.update(raw, obs.t) if raw is not None else None, len(detections)
 
     def step(self, obs):
-        landmarks = [lm for topic in LANDMARK_TOPICS if isinstance(obs.get(topic), dict)
-                     for lm in vision.landmarks_from_dict(obs.get(topic))]
-        if self.reference is None and landmarks:
-            self.reference = (sum(lm.latitude for lm in landmarks) / len(landmarks),
-                              sum(lm.longitude for lm in landmarks) / len(landmarks))
+        if self.tracker is None:
+            s = self.start_pose
+            position = (s["latitude"], s["longitude"], s["altitude"] - self.ground_m)
+            self.tracker = vision.PoseTracker(self.landmarks, position, s["heading_deg"], obs.t)
+            self.smoother.start(position, s["heading_deg"], obs.t)
 
         frame_bytes = obs.get("camera")
         position = None
-        if self.reference is not None and frame_bytes is not None and frame_bytes != self.last_frame:
+        if frame_bytes is not None and frame_bytes != self.last_frame:
             self.last_frame = frame_bytes
-            raw, position, detections, matched = self._locate(obs, landmarks)
+            raw, position, detections = self._locate(obs)
             self.ctx.log("detections", detections)
-            self.ctx.log("matches", matched)
+            self.ctx.log("matches", self.tracker.matched)
+            self.ctx.log("landmarks_visible", self.tracker.expected)
             for prefix, fix in (("raw", raw), ("est", position)):
-                if fix is not None:
-                    for name, value in zip(("lat", "lon", "alt_m"), fix):
+                if fix is not None:  # висота в журналі — над еліпсоїдом, як у ground truth
+                    for name, value in zip(("lat", "lon", "alt_m"), (fix[0], fix[1], fix[2] + self.ground_m)):
                         self.ctx.log(f"{prefix}_{name}", float(value))
-        self.ctx.log("landmarks_visible", len(landmarks))
         self.ctx.log("has_fix", position is not None)
         if position is not None:
             self.ctx.map_marker("estimate", position[0], position[1], "оцінка", "purple")
             self._advance(position, obs.t)
         self.ctx.log("waypoints_reached", self.index)
 
-        if self.reference is None or self.index >= len(self.waypoints):
-            self.ctx.log("status", "no landmarks yet" if self.reference is None else "mission complete")
+        if self.index >= len(self.waypoints):
+            self.ctx.log("status", "mission complete")
             return Command(thrust=self.cruise_thrust)
 
         cmd = self.autopilot.compute_command(position, self.waypoints[self.index])

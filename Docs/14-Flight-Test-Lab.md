@@ -278,7 +278,7 @@ Payload:
 
 ## Візуальна навігація за орієнтирами: `examples/visual_landmarks.py`
 
-Адаптер алгоритму `visual_autopilote`: YOLO → зіставлення з відомими точками → PnP → згладжування →
+Адаптер алгоритму `visual_autopilote`: YOLO → зіставлення з картою орієнтирів → PnP → згладжування →
 автопілот. Спільний код позиціювання — `visual_autopilote/landmark_pnp.py`. Конфіг —
 `test_configs/visual_landmarks.yaml`. `controller_params`: `weights`, `camera_hfov_deg`, `waypoints`,
 `waypoint_radius_m`, `autopilote_overrides`, `vision_overrides`.
@@ -287,8 +287,21 @@ Payload:
 ground truth: `horizontal_m`, `vertical_m`, `total_m` (rms, median, p95, max), `fix_fraction`, `longest_gap_s`.
 Вона доступна будь-якому алгоритму, що логує ці змінні.
 
-Зіставлення детекцій використовує піксельні координати орієнтирів, які видає симулятор
-(`cesium_objects` / `custom_objects`), тобто їх обчислено за справжнім положенням камери.
+Очікувані рамки орієнтирів у кадрі алгоритм рахує сам (`landmark_pnp.PoseTracker`): прогноз пози з останнього
+вдалого фіксу → проєкція карти → взаємно найближчі рамки → PnP. Топіки `cesium_objects` / `custom_objects`, пікселі
+яких симулятор рахує зі справжнього положення камери, не використовуються; потрібен лише сенсор `camera`. Параметри:
+
+- `start_pose {latitude, longitude, altitude, heading_deg}` — обов'язкова відома поза на старті. Має збігатися з точкою
+  старту: коли задано `conditions.start`, повторити ті самі значення.
+- `landmark_map` — карта у форматі `map_objects.json` (типово `attitude_control/marker/map_objects.json`).
+- `ground_altitude_m` — висота землі біля орієнтирів над еліпсоїдом (земля вважається пласкою). Висоти `waypoints` —
+  над землею; `est_alt_m` і `raw_alt_m` у журналі — над еліпсоїдом, як у ground truth.
+
+Згладжування (`PoseSmoother`) — альфа-бета фільтр: прогноз за оціненою швидкістю, поправка в бік фіксу, відкидання
+викидів відносно прогнозу. Початковий стан — `start_pose` і крейсерська швидкість `TRACK_SPEED_MPS`.
+
+`landmarks_visible` — скільки орієнтирів карти очікувалося в кадрі за власною оцінкою. `uav_fly_test.py` лишився на
+старому способі (пікселі від симулятора).
 
 ## Серії тестів: `uavlab series`
 

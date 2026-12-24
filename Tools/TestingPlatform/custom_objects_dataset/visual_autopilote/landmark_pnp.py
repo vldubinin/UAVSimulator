@@ -26,7 +26,10 @@ DIST_COEFFS = np.zeros(4, dtype=np.float64)
 
 MIN_PNP_POINTS = 6       # запас понад мінімальні 4 точки EPnP — щоб RANSAC міг відкинути 1-2 хибні
 PNP_REPROJECTION_ERROR_PX = 8.0  # поріг inlier'а для cv2.solvePnPRansac, пікселі
-MAX_POSE_SPEED_MPS = 60.0  # фізично неможливий "стрибок" сирого PnP-фіксу відкидається
+MAX_POSE_SPEED_MPS = 90.0  # межа оцінки швидкості; крейсерська — близько 60 м/с
+SMOOTH_GATE_M = 60.0       # допустиме відхилення фіксу від прогнозу PoseSmoother
+SMOOTH_GATE_MPS = 30.0     # зростання цього допуску за час без фіксів
+SMOOTH_MAX_REJECTS = 10    # стільки відкинутих фіксів поспіль — перезапуск фільтра
 
 CONF_THRESHOLD: float = 0.25
 
@@ -162,33 +165,187 @@ def estimate_drone_position(
 @dataclass
 class PoseSmoother:
     """
-    Експоненційне згладжування сирої PnP-позиції (lat/lon/alt), з попереднім
-    відсіюванням фізично неможливих "стрибків" (implied_speed > MAX_POSE_SPEED_MPS):
-    навіть після RANSAC поодинокий кадр може дати позицію, що "телепортує"
-    дрона на сотні метрів. Такий сирий фікс просто ігнорується — повертається
-    попередня згладжена оцінка.
+    Альфа-бета фільтр сирої PnP-позиції: прогноз за власною оцінкою швидкості, далі часткова поправка
+    в бік фіксу. Тому оцінка не відстає від рівномірного руху. Фікс, що відхиляється від прогнозу
+    більше ніж на SMOOTH_GATE_M + SMOOTH_GATE_MPS * dt, відкидається (повертається прогноз). Після
+    SMOOTH_MAX_REJECTS відкинутих поспіль фільтр починає з поточного фіксу: помилився він сам.
     """
-    alpha: float = 0.25  # менше -> сильніше згладжування, повільніша реакція на реальний рух
-    lat: Optional[float] = None
-    lon: Optional[float] = None
-    alt: Optional[float] = None
+    alpha: float = 0.15  # частка поправки положення: менше -> сильніше згладжування
+    beta: float = 0.01   # частка поправки швидкості
+    _ref: Optional[tuple[float, float]] = None
+    _pos: Optional[np.ndarray] = None  # схід, північ, висота, м
+    _vel: Optional[np.ndarray] = None  # м/с
     _last_time: Optional[float] = None
+    _rejects: int = 0
+
+    def start(self, position: Position, heading_deg: float, now: float) -> None:
+        """Необов'язково: відома поза на старті, рух за курсом із крейсерською швидкістю."""
+        h = math.radians(heading_deg)
+        self._ref = (position[0], position[1])
+        self._vel = TRACK_SPEED_MPS * np.array([math.sin(h), math.cos(h), 0.0])
+        self._restart(np.array([0.0, 0.0, position[2]]), now)
 
     def update(self, raw: Position, now: float) -> Position:
-        raw_lat, raw_lon, raw_alt = raw
-        if self.lat is None:
-            self.lat, self.lon, self.alt, self._last_time = raw_lat, raw_lon, raw_alt, now
-            return self.lat, self.lon, self.alt
+        if self._ref is None:
+            self._ref = (raw[0], raw[1])
+        fix = np.array([*latlon_to_local_m(raw[0], raw[1], *self._ref), raw[2]])
+        if self._pos is None:
+            self._restart(fix, now)
+            return self._position()
 
-        dt = now - self._last_time if self._last_time is not None else 0.0
-        if dt > 1e-3:
-            east, north = latlon_to_local_m(raw_lat, raw_lon, self.lat, self.lon)
-            implied_speed = math.hypot(east, north, raw_alt - self.alt) / dt
-            if implied_speed > MAX_POSE_SPEED_MPS:
-                return self.lat, self.lon, self.alt  # відкидаємо викид, лишаємо попередню оцінку
-
-        self.lat = self.alpha * raw_lat + (1.0 - self.alpha) * self.lat
-        self.lon = self.alpha * raw_lon + (1.0 - self.alpha) * self.lon
-        self.alt = self.alpha * raw_alt + (1.0 - self.alpha) * self.alt
+        dt = max(now - self._last_time, 0.0)
+        self._pos = self._pos + self._vel * dt
         self._last_time = now
-        return self.lat, self.lon, self.alt
+        residual = fix - self._pos
+        if np.linalg.norm(residual) > SMOOTH_GATE_M + SMOOTH_GATE_MPS * dt:
+            self._rejects += 1
+            if self._rejects >= SMOOTH_MAX_REJECTS:
+                self._restart(fix, now)
+            return self._position()
+
+        self._rejects = 0
+        self._pos = self._pos + self.alpha * residual
+        if dt > 1e-3:
+            self._vel = self._vel + self.beta / dt * residual
+            speed = np.linalg.norm(self._vel)
+            if speed > MAX_POSE_SPEED_MPS:
+                self._vel *= MAX_POSE_SPEED_MPS / speed
+        return self._position()
+
+    def _restart(self, fix: np.ndarray, now: float) -> None:
+        self._pos, self._last_time, self._rejects = fix, now, 0
+        if self._vel is None:
+            self._vel = np.zeros(3)
+
+    def _position(self) -> Position:
+        lat, lon = local_m_to_latlon(self._pos[0], self._pos[1], *self._ref)
+        return lat, lon, float(self._pos[2])
+
+
+# ── Відстеження пози за картою орієнтирів ────────────────────────────────────
+# Очікуване положення орієнтирів у кадрі рахується з ВЛАСНОЇ оцінки пози, а не зі справжнього
+# положення камери. Потрібні лише карта орієнтирів і відома поза на старті.
+
+TRACK_RADII_PX = (40.0, 12.0)    # допуск зіставлення рамок: грубий прохід, потім уточнення
+TRACK_MAX_RANGE_M = 1500.0       # дальші орієнтири детектор майже не бачить
+TRACK_MIN_INLIER_FRAC = 0.5      # менша узгоджена частка зіставлень — хибний фікс
+TRACK_MAX_JUMP_M = 60.0          # допустиме відхилення фіксу від прогнозу
+TRACK_JUMP_GROWTH_MPS = 30.0     # зростання цього допуску за час без фіксу
+TRACK_SPEED_MPS = 60.0           # прогноз руху: уздовж осі камери з крейсерською швидкістю
+# Коли звичайний прогноз не дав фіксу, перевіряються ці повороти камери: (крен, тангаж, курс), град.
+TRACK_RECOVERY_DEG = ((-6, 0, 0), (6, 0, 0), (-12, 0, 0), (12, 0, 0), (-20, 0, 0), (20, 0, 0),
+                      (0, -4, 0), (0, 4, 0), (0, 0, -4), (0, 0, 4))
+TRACK_RECOVERY_MIN_INLIERS = 12  # перебір поворотів легше дає випадковий збіг, тому вимога суворіша
+
+
+@dataclass
+class LandmarkMap:
+    """Карта: контури орієнтирів у локальній площині (схід, північ, 0). Висота 0 — рівень землі."""
+    ref: tuple[float, float]
+    footprints: np.ndarray  # (N, 4, 3)
+    centres: np.ndarray     # (N, 3)
+
+    @classmethod
+    def load(cls, path) -> "LandmarkMap":
+        """Формат map_objects.json: [{"elementId", "bbox": {x_min, x_max, y_min, y_max}}, ...]."""
+        with open(path, encoding="utf-8") as f:
+            corners = [[(c["latitude"], c["longitude"]) for c in obj["bbox"].values()] for obj in json.load(f)]
+        geo = np.array(corners, dtype=np.float64)
+        if geo.ndim != 3 or geo.shape[1:] != (4, 2):
+            raise ValueError(f"{path}: очікується список орієнтирів із чотирма кутами bbox")
+        ref = tuple(geo.mean(axis=(0, 1)))
+        footprints = np.array([[(*latlon_to_local_m(lat, lon, *ref), 0.0) for lat, lon in obj] for obj in geo])
+        return cls(ref, footprints, footprints.mean(axis=1))
+
+
+def camera_rotation(heading_deg: float, pitch_deg: float = 0.0, roll_deg: float = 0.0) -> np.ndarray:
+    """Матриця «світ (схід, північ, вгору) -> камера (праворуч, вниз, вперед)»."""
+    h, p, r = (math.radians(v) for v in (heading_deg, pitch_deg, roll_deg))
+    forward = np.array([math.sin(h) * math.cos(p), math.cos(h) * math.cos(p), math.sin(p)])
+    right = np.array([math.cos(h), -math.sin(h), 0.0])
+    up = np.cross(right, forward)
+    return np.array([right * math.cos(r) - up * math.sin(r), -(right * math.sin(r) + up * math.cos(r)), forward])
+
+
+class PoseTracker:
+    """Прогноз пози -> проєкція карти -> зіставлення рамок -> PnP. Висоти — над рівнем орієнтирів."""
+
+    def __init__(self, landmarks: LandmarkMap, start: Position, heading_deg: float, now: float) -> None:
+        self.map = landmarks
+        self.position = np.array([*latlon_to_local_m(start[0], start[1], *landmarks.ref), start[2]])
+        self.rotation = camera_rotation(heading_deg)
+        self.time = now        # час, якому відповідає поза
+        self.expected = 0      # скільки орієнтирів карти очікувалося в кадрі
+        self.matched = 0       # скільки зіставлено в останньому проході
+
+    def update(self, detections: list[Detection], now: float) -> Optional[Position]:
+        """Нова позиція (lat, lon, висота) або None; без фіксу наступний прогноз — від останньої вдалої пози."""
+        dt = max(now - self.time, 0.0)
+        boxes = np.array([d[2] for d in detections], dtype=np.float64).reshape(-1, 4)
+        predicted = self.position + self.rotation[2] * TRACK_SPEED_MPS * dt
+        solved = self._solve(boxes, predicted, self.rotation, dt)
+        expected, matched = self.expected, self.matched
+        if solved is None and len(boxes) >= MIN_PNP_POINTS:
+            for roll, pitch, yaw in TRACK_RECOVERY_DEG:
+                turn, _ = cv2.Rodrigues(np.radians([pitch, yaw, roll], dtype=np.float64))
+                attempt = self._solve(boxes, predicted, turn @ self.rotation, dt)
+                if attempt is not None and attempt[2] >= TRACK_RECOVERY_MIN_INLIERS \
+                        and (solved is None or attempt[2] > solved[2]):
+                    solved, expected, matched = attempt, self.expected, self.matched
+        self.expected, self.matched = expected, matched
+        if solved is None:
+            return None
+        self.position, self.rotation, _ = solved
+        self.time = now
+        lat, lon = local_m_to_latlon(self.position[0], self.position[1], *self.map.ref)
+        return lat, lon, float(self.position[2])
+
+    def _solve(self, boxes: np.ndarray, predicted: np.ndarray, rotation: np.ndarray, dt: float):
+        """(позиція, поворот, кількість узгоджених точок) або None."""
+        position = predicted
+        self.expected = self.matched = 0
+        for radius in TRACK_RADII_PX:
+            ids, image_pts = self._match(boxes, position, rotation, radius)
+            self.matched = len(ids)
+            if len(ids) < MIN_PNP_POINTS:
+                return None
+            ok, rvec, tvec, inliers = cv2.solvePnPRansac(
+                self.map.centres[ids], image_pts, CAMERA_MATRIX, DIST_COEFFS,
+                rvec=cv2.Rodrigues(rotation)[0], tvec=(-rotation @ position).reshape(3, 1), useExtrinsicGuess=True,
+                reprojectionError=PNP_REPROJECTION_ERROR_PX, confidence=0.99, iterationsCount=200,
+                flags=cv2.SOLVEPNP_ITERATIVE,
+            )
+            if not ok or inliers is None or len(inliers) < max(MIN_PNP_POINTS, TRACK_MIN_INLIER_FRAC * len(ids)):
+                return None
+            rotation, _ = cv2.Rodrigues(rvec)
+            position = (-rotation.T @ tvec).ravel()
+        if not np.isfinite(position).all() \
+                or np.linalg.norm(position - predicted) > TRACK_MAX_JUMP_M + TRACK_JUMP_GROWTH_MPS * dt:
+            return None
+        return position, rotation, len(inliers)
+
+    def _match(self, boxes: np.ndarray, position: np.ndarray, rotation: np.ndarray, radius: float):
+        """
+        Взаємно найближчі пари «орієнтир — детекція» за різницею рамок у межах radius пікселів:
+        (індекси орієнтирів, піксельні точки їхніх центрів). Через перспективу центр рамки не є
+        проєкцією центра контуру, тому до центра детекції додається різниця, узята з прогнозу.
+        """
+        depth = (self.map.centres - position) @ rotation[2]
+        cam = (self.map.footprints - position) @ rotation.T
+        ids = np.flatnonzero((cam[:, :, 2] > 5.0).all(axis=1) & (depth < TRACK_MAX_RANGE_M))
+        px = cam[ids, :, :2] / cam[ids, :, 2:] * FX + (CX, CY)
+        centre = (self.map.centres[ids] - position) @ rotation.T
+        centre = centre[:, :2] / centre[:, 2:] * FX + (CX, CY)
+        inside = ((centre > 0) & (centre < (IMG_W, IMG_H))).all(axis=1)
+        ids, px, centre = ids[inside], px[inside], centre[inside]
+        self.expected = len(ids)
+        if not len(ids) or not len(boxes):
+            return ids[:0], np.zeros((0, 2))
+        projected = np.concatenate([px.min(axis=1), px.max(axis=1)], axis=1)
+        dist = np.linalg.norm(projected[:, None] - boxes[None], axis=2) / 2.0
+        nearest_landmark, nearest_box = dist.argmin(axis=0), dist.argmin(axis=1)
+        box_ids = np.arange(len(boxes))
+        keep = (nearest_box[nearest_landmark] == box_ids) & (dist[nearest_landmark, box_ids] < radius)
+        lm = nearest_landmark[keep]
+        offset = centre[lm] - (projected[lm, :2] + projected[lm, 2:]) / 2.0
+        return ids[lm], (boxes[keep, :2] + boxes[keep, 2:]) / 2.0 + offset
