@@ -20,7 +20,7 @@ from pathlib import Path
 
 import yaml
 
-from . import dataset, train
+from . import dataset, pause, train
 from .series import Series
 
 
@@ -81,14 +81,19 @@ class Pipeline:
             if ready:
                 _log(f"датасет уже готовий: {out}")
             else:
+                pause.check("генерація датасету")
                 _log("крок: генерація датасету")
                 dataset.generate({**self.dataset, "out_dir": str(out)})
             data = str(out / "data.yaml")
         for tid, spec in self.trainings.items():
+            if train.finished(Path(spec["out_dir"])) is None:
+                pause.check(f"навчання {tid}")
             _log(f"крок: навчання {tid}")
             train.train({**spec, "data": spec.get("data") or data})
         reports = []
         for s in self.series:
+            if s.missing():
+                pause.check(f"серія {s.dir.name}")
             _log(f"крок: серія {s.dir.name}")
             reports.append(s.run())
         gaps = {s.dir.name: s.missing() for s in self.series if s.missing()}

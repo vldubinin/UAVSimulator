@@ -1,0 +1,32 @@
+# Е0: той самий маневр за кроків 0,02 / 0,01 / 0,005 с. Перехід: між 0,02 і 0,005 с час установлення ≤ 5 %, висота ≤ 2 м.
+# Рішення автора 25.12.2026, після запуску: час установлення рахувати за смугою 10 % ступінки від сталого значення (метрика стенда для 3–5° бере ширшу).
+name: e0_timestep
+out_dir: ../series
+seeds: [1]
+cells:
+  - id: dt_02
+    controller: ../examples/step_response.py
+    config: step_response.yaml
+    set:
+      aircraft: {tracker: Cessna_172_NewPolars}
+      analysis: {enabled: false}
+      simulation: {fixed_step_s: 0.02, lockstep: {enabled: true, latency_s: 0.1}}
+      conditions: {solar_time: 12, time_speed: 0, clouds: {coverage: 0}, rain_intensity: 0, fog_intensity: 0, start: {latitude: 50.04397583, longitude: 36.27446365, altitude: 700, heading_deg: 90}}
+  - id: dt_01
+    controller: ../examples/step_response.py
+    config: step_response.yaml
+    set:
+      aircraft: {tracker: Cessna_172_NewPolars}
+      analysis: {enabled: false}
+      simulation: {fixed_step_s: 0.01, lockstep: {enabled: true, latency_s: 0.1}}
+      conditions: {solar_time: 12, time_speed: 0, clouds: {coverage: 0}, rain_intensity: 0, fog_intensity: 0, start: {latitude: 50.04397583, longitude: 36.27446365, altitude: 700, heading_deg: 90}}
+  - id: dt_005
+    controller: ../examples/step_response.py
+    config: step_response.yaml
+    set:
+      aircraft: {tracker: Cessna_172_NewPolars}
+      analysis: {enabled: false}
+      simulation: {fixed_step_s: 0.005, lockstep: {enabled: true, latency_s: 0.1}}
+      conditions: {solar_time: 12, time_speed: 0, clouds: {coverage: 0}, rain_intensity: 0, fog_intensity: 0, start: {latitude: 50.04397583, longitude: 36.27446365, altitude: 700, heading_deg: 90}}
+metrics:
+  time_s: run.sim_duration_s

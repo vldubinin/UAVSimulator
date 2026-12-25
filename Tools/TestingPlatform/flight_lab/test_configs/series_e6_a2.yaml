@@ -1,0 +1,93 @@
+# Е6, А2а (CSRT) і А2б (детектор + фільтр Калмана): номінал, 19:00, дощ 1,0, вітер. НЕ запускалась.
+name: e6_a2
+out_dir: ../series
+seeds: [1, 2, 3, 4, 5]
+shuffle_seed: 62
+start_jitter: {position_m: 3, altitude_m: 1, heading_deg: 1}   # малий: ціль має лишитися біля центра першого кадру
+cells:
+  - id: a2a_nominal
+    controller: ../examples/visual_pursuit.py
+    config: visual_pursuit.yaml
+    set:
+      controller_params: {method: csrt}
+      conditions: {solar_time: 13, time_speed: 0, clouds: {coverage: 0}, rain_intensity: 0, fog_intensity: 0}
+      acceptance:
+        - {metric: pursuit.in_view_fraction, min: 0.9}
+        - {metric: pursuit.final_in_view, min: 1}
+        - {metric: run.collisions, max: 0}
+  - id: a2a_19h
+    controller: ../examples/visual_pursuit.py
+    config: visual_pursuit.yaml
+    set:
+      controller_params: {method: csrt}
+      conditions: {solar_time: 19, time_speed: 0, clouds: {coverage: 0}, rain_intensity: 0, fog_intensity: 0}
+      acceptance:
+        - {metric: pursuit.in_view_fraction, min: 0.9}
+        - {metric: pursuit.final_in_view, min: 1}
+        - {metric: run.collisions, max: 0}
+  - id: a2a_rain10
+    controller: ../examples/visual_pursuit.py
+    config: visual_pursuit.yaml
+    set:
+      controller_params: {method: csrt}
+      conditions: {solar_time: 13, time_speed: 0, clouds: {coverage: 0}, rain_intensity: 1.0, fog_intensity: 0}
+      acceptance:
+        - {metric: pursuit.in_view_fraction, min: 0.9}
+        - {metric: pursuit.final_in_view, min: 1}
+        - {metric: run.collisions, max: 0}
+  - id: a2a_wind
+    controller: ../examples/visual_pursuit.py
+    config: visual_pursuit.yaml
+    set:
+      controller_params: {method: csrt}
+      conditions: {solar_time: 13, time_speed: 0, clouds: {coverage: 0}, rain_intensity: 0, fog_intensity: 0, wind: [{start_latitude: 50.0600, start_longitude: 36.2850, start_height: 280, end_latitude: 50.0350, end_longitude: 36.2850, end_height: 280, speed: 10, radius: 3000}]}
+      acceptance:
+        - {metric: pursuit.in_view_fraction, min: 0.9}
+        - {metric: pursuit.final_in_view, min: 1}
+        - {metric: run.collisions, max: 0}
+  - id: a2b_nominal
+    controller: ../examples/visual_pursuit.py
+    config: visual_pursuit.yaml
+    set:
+      controller_params: {method: detector}
+      conditions: {solar_time: 13, time_speed: 0, clouds: {coverage: 0}, rain_intensity: 0, fog_intensity: 0}
+      acceptance:
+        - {metric: pursuit.in_view_fraction, min: 0.9}
+        - {metric: pursuit.final_in_view, min: 1}
+        - {metric: run.collisions, max: 0}
+  - id: a2b_19h
+    controller: ../examples/visual_pursuit.py
+    config: visual_pursuit.yaml
+    set:
+      controller_params: {method: detector}
+      conditions: {solar_time: 19, time_speed: 0, clouds: {coverage: 0}, rain_intensity: 0, fog_intensity: 0}
+      acceptance:
+        - {metric: pursuit.in_view_fraction, min: 0.9}
+        - {metric: pursuit.final_in_view, min: 1}
+        - {metric: run.collisions, max: 0}
+  - id: a2b_rain10
+    controller: ../examples/visual_pursuit.py
+    config: visual_pursuit.yaml
+    set:
+      controller_params: {method: detector}
+      conditions: {solar_time: 13, time_speed: 0, clouds: {coverage: 0}, rain_intensity: 1.0, fog_intensity: 0}
+      acceptance:
+        - {metric: pursuit.in_view_fraction, min: 0.9}
+        - {metric: pursuit.final_in_view, min: 1}
+        - {metric: run.collisions, max: 0}
+  - id: a2b_wind
+    controller: ../examples/visual_pursuit.py
+    config: visual_pursuit.yaml
+    set:
+      controller_params: {method: detector}
+      conditions: {solar_time: 13, time_speed: 0, clouds: {coverage: 0}, rain_intensity: 0, fog_intensity: 0, wind: [{start_latitude: 50.0600, start_longitude: 36.2850, start_height: 280, end_latitude: 50.0350, end_longitude: 36.2850, end_height: 280, speed: 10, radius: 3000}]}
+      acceptance:
+        - {metric: pursuit.in_view_fraction, min: 0.9}
+        - {metric: pursuit.final_in_view, min: 1}
+        - {metric: run.collisions, max: 0}
+metrics:
+  time_s: run.sim_duration_s
+  in_view: pursuit.in_view_fraction
+  range_mean_m: pursuit.range_m.mean
+  range_max_m: pursuit.range_m.max
+  final_range_m: pursuit.final_range_m

@@ -41,6 +41,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Simulator")
 	FString ScenarioSlotName = TEXT("TargetScenario_1");
 
+	/** AutoTrack зі стенда: слот, куди записати політ апарата як траєкторію цілі. Порожньо — не записувати. */
+	FString RecordSlotName;
+
 	/** Дистанція в см, на яку відтворювана траєкторія цілі зміщується вперед від стартової позиції трекера. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Simulator")
 	float TargetSpawnOffsetDistance = 5000.0f;

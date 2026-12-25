@@ -35,6 +35,9 @@
 
 // Назви чотирьох кутів "bbox" у порядку обходу — ідентично до
 // UCustomSurroundingsScannerComponent::LoadObjects, щоб чотирикутник основи збігався.
+// Відстань по горизонталі, у межах якої маркери прив'язуються до землі перед знімком (2 км).
+static constexpr double SnapBeforeCaptureCm = 200000.0;
+
 static const TCHAR* GCornerNames[] = { TEXT("x_min"), TEXT("x_max"), TEXT("y_min"), TEXT("y_max") };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -267,6 +270,15 @@ void AYoloMarkerDatasetActor::ProcessCurrentShot()
 			TEXT("YoloMarkerDataset: постріл %d — тайли не догрузились за %d кадрів (progress %.1f%%), знімаю як є"),
 			ShotCursor, SettleCounter, Progress);
 
+	// Тайли в кадрі вже завантажено: прив'язати до землі всі близькі маркери, інакше видима будівля лишиться без рамки.
+	if (bSnapMarkersToTileSurface)
+	{
+		const FVector CamCm = CaptureComp->GetComponentLocation();
+		for (FCustomSurroundingObject& Object : Objects)
+			if (!Object.bGroundHeightResolved && FVector::Dist2D(CamCm, Object.WorldLocationMeters * 100.0) < SnapBeforeCaptureCm)
+				ResolveGroundHeights(Object);
+	}
+
 	CaptureComp->CaptureScene();
 
 	TArray<FColor> Pixels;
@@ -483,6 +495,7 @@ void AYoloMarkerDatasetActor::BuildShots()
 		Radii.Add(300.0f);
 
 	const float ElMax = FMath::Max(ElevationMinDeg, ElevationMaxDeg);
+	int32 SweepIndex = 0;
 
 	for (int32 MarkerIdx = 0; MarkerIdx < Objects.Num(); ++MarkerIdx)
 	{
@@ -492,7 +505,11 @@ void AYoloMarkerDatasetActor::BuildShots()
 			{
 				for (float Az = 0.0f; Az < 360.0f - KINDA_SMALL_NUMBER; Az += AzimuthStep)
 				{
-					Shots.Add({ MarkerIdx, Radius, Az, El });
+					const int32 Index = SweepIndex++;
+					const FRandomStream PartRng(static_cast<int32>(HashCombine(GetTypeHash(RandomSeed ^ 0x50415254), GetTypeHash(Index))));
+					if (PartCount > 1 && FMath::Min(static_cast<int32>(PartRng.GetFraction() * PartCount), PartCount - 1) != PartIndex)
+						continue;
+					Shots.Add({ MarkerIdx, Radius, Az, El, Index });
 				}
 			}
 		}
@@ -626,13 +643,13 @@ void AYoloMarkerDatasetActor::PlaceCameraForShot(const FCustomSurroundingObject&
 	// відтворювана між прогонами. Крен має окремий потік, щоб не зсувати курс/тангаж.
 	if (AimJitterDeg > KINDA_SMALL_NUMBER)
 	{
-		const FRandomStream AimRng(static_cast<int32>(HashCombine(GetTypeHash(RandomSeed), GetTypeHash(ShotCursor))));
+		const FRandomStream AimRng(static_cast<int32>(HashCombine(GetTypeHash(RandomSeed), GetTypeHash(Shot.Index))));
 		LookRot.Yaw   += AimRng.FRandRange(-AimJitterDeg, AimJitterDeg);
 		LookRot.Pitch += AimRng.FRandRange(-AimJitterDeg, AimJitterDeg);
 	}
 	if (bRandomizeCameraRoll && MaxCameraRollDeg > KINDA_SMALL_NUMBER)
 	{
-		const FRandomStream RollRng(static_cast<int32>(HashCombine(GetTypeHash(RandomSeed ^ 0x5F3759DF), GetTypeHash(ShotCursor))));
+		const FRandomStream RollRng(static_cast<int32>(HashCombine(GetTypeHash(RandomSeed ^ 0x5F3759DF), GetTypeHash(Shot.Index))));
 		LookRot.Roll = RollRng.FRandRange(-MaxCameraRollDeg, MaxCameraRollDeg);
 	}
 
@@ -1288,6 +1305,11 @@ bool AYoloMarkerDatasetActor::StartFromBench(const FJsonObject& Params, const FS
 		OrbitRadiiMeters.Num() == 0 || OrbitRadiiMeters.ContainsByPredicate([](float R) { return R <= 0.0f; })))
 	{
 		OutError = TEXT("params: render size must be 32..8192, camera_fov 10..150, steps >= 1, orbit_radii_meters > 0");
+		bOk = false;
+	}
+	if (bOk && (PartCount < 1 || PartIndex < 0 || PartIndex >= PartCount))
+	{
+		OutError = TEXT("params: part_index must be 0..part_count-1");
 		bOk = false;
 	}
 	// Явно вказаний файл об'єктів не підміняємо резервним.

@@ -63,8 +63,10 @@ public:
 	float GetMaxStaticThrust() const { return MaxStaticThrust; }   // кг·см/с²
 	float GetEngineSpoolSpeed() const { return EngineSpoolSpeed; }
 
-	/** @return Повітряна швидкість (модуль лінійної швидкості mesh), м/с. */
-	float GetAirspeed() const { return PhysicsState->GetLinearVelocity().Size() / 100.0f; }
+	/** @return Швидкість центра мас відносно повітря (з урахуванням вітру й турбулентності), світові осі, см/с. */
+	FVector GetAirVelocity() const;
+	/** @return Повітряна швидкість, м/с. */
+	float GetAirspeed() const { return GetAirVelocity().Size() / 100.0f; }
 	/** @return Та сама швидкість у км/год — зручно для порівняння з крейсерською. */
 	float GetAirspeedKmh() const { return GetAirspeed() * 3.6f; }
 	const TArray<TArray<FTrailingVortexNode>>& GetVortexWakeLines() const { return VortexWakeLines; }

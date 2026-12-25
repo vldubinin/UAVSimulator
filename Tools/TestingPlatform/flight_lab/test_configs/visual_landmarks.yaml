@@ -10,23 +10,29 @@ simulation:
   fixed_step_s: 0.02
   lockstep: {enabled: true, latency_s: 0.1}
 wait_for_tiles: {enabled: true}
+conditions:
+  # Точка старту; алгоритм знає її як початкову позу. Висота — над еліпсоїдом
+  start: {latitude: 50.04397583, longitude: 36.27446365, altitude: 400, heading_deg: 90}
 
 controller_params:
   weights: null            # null — visual_autopilote/full-set-best.pt
   camera_hfov_deg: 90
   landmark_map: null       # null — attitude_control/marker/map_objects.json
+  landmark_heights: null   # null — visual_autopilote/landmark_heights.json (висоти основ; лише для типової карти)
   ground_altitude_m: 190   # висота землі в районі орієнтирів над еліпсоїдом; висоти маршруту — над землею
-  # Відома поза на старті. Має збігатися з точкою старту меню або з conditions.start
-  start_pose: {latitude: 50.04397583, longitude: 36.27446365, altitude: 400, heading_deg: 90}
+  guidance: heading         # heading — крен за курсом на ціль; lookahead — на випереджальну точку траєкторії
+  roll_compensation: true   # вирівнювати кадр на власну оцінку крену перед детектором
+  cruise_speed_mps: null   # null — швидкість на старті апарата з маніфесту
   waypoint_radius_m: 100
+  # Вибрано за геометрією (series/a1_dev/scripts/route2.py): відрізки від 600 м, без петель, у зоні орієнтирів.
   waypoints:
-    - [50.0463231, 36.2817064, 100.0]
-    - [50.04395295027201, 36.288967727181, 90.0]
-    - [50.0455224, 36.2907573, 90.0]
-    - [50.0467817, 36.2897081, 90.0]
-    - [50.0492247, 36.2901183, 100.0]
-    - [50.05061075454689, 36.29631391551742, 70.0]
-
+    - [50.0418314, 36.2836318, 100.0]
+    - [50.0408164, 36.2932266, 90.0]
+    - [50.0456856, 36.3004532, 90.0]
+    - [50.0511598, 36.2989052, 90.0]
+    - [50.0527382, 36.2895127, 100.0]
+    - [50.0474756, 36.2832082, 70.0]
+  waypoint_credit_m: 80     # алгоритм зараховує ближче за критерій waypoint_radius_m: запас на похибку оцінки
 stop:
   time_limit_s: 300
   on_crash: true
@@ -36,6 +42,7 @@ stop:
 record:
   extra_sources:
     - ../../custom_objects_dataset/visual_autopilote/autopilote.py
+    - ../../custom_objects_dataset/visual_autopilote/autopilote_lookahead.py
     - ../../custom_objects_dataset/visual_autopilote/landmark_pnp.py
     - ../../custom_objects_dataset/visual_autopilote/common.py
 

@@ -8,7 +8,9 @@ uavlab series <series.yaml> [--report]
 uavlab aircraft
 uavlab dataset <dataset.yaml>
 uavlab train <train.yaml>
+uavlab evaluate <evaluate.yaml>
 uavlab pipeline <pipeline.yaml>
+uavlab pause [--clear | --status]
 """
 
 from __future__ import annotations
@@ -18,6 +20,16 @@ import sys
 
 
 def main(argv=None) -> int:
+    from .pause import Paused
+
+    try:
+        return _main(argv)
+    except Paused as p:
+        print(f"[uavlab] призупинено: {p.reason}. Продовжити: uavlab pause --clear і та сама команда", flush=True)
+        return p.code
+
+
+def _main(argv=None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # кирилиця в консолі Windows
 
@@ -66,13 +78,28 @@ def main(argv=None) -> int:
     sub.add_parser("aircraft", help="перелік літаків, доступних у запущеному Unreal")
 
     for name, text in (("dataset", "згенерувати датасет детектора в Unreal"), ("train", "навчити детектор YOLO"),
+                       ("evaluate", "оцінити всі ваги детектора на незалежному наборі"),
                        ("pipeline", "датасет → навчання → серії польотів однією командою")):
         sub.add_parser(name, help=text).add_argument("config", help="YAML-опис (формат — uavlab/%s.py)" % name)
 
     ap = sub.add_parser("apply", help="перенести найкращу версію improve в оригінальні файли")
     ap.add_argument("run_dir")
 
+    pa = sub.add_parser("pause", help="призупинити довгі роботи після поточного польоту, епохи чи частини датасету")
+    pa.add_argument("--clear", action="store_true", help="зняти паузу")
+    pa.add_argument("--status", action="store_true", help="лише показати стан")
+
     args = p.parse_args(argv)
+
+    if args.cmd == "pause":
+        from . import pause
+
+        if args.clear:
+            pause.clear()
+        elif not args.status:
+            pause.set_pause()
+        print(pause.status())
+        return 0
 
     if args.cmd == "improve":
         from .config import load_config
@@ -127,6 +154,14 @@ def main(argv=None) -> int:
         from .train import load_spec, train
 
         print(train(load_spec(args.config))["weights"])
+        return 0
+
+    if args.cmd == "evaluate":
+        from .evaluate import evaluate, load_spec
+
+        spec = load_spec(args.config)
+        evaluate(spec)
+        print(spec["out_dir"])
         return 0
 
     if args.cmd == "pipeline":

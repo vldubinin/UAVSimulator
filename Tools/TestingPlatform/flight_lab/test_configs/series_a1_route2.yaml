@@ -1,0 +1,21 @@
+# А1 у замкненому контурі, залікові польоти: основний маршрут, 13:00 часу сцени, наявні ваги full-set-best.pt.
+# Параметри після початку не змінювати. Перед запуском перезапустити Play. Попередні перевірки: series_route2_check_13h (8 з 8).
+name: a1_route2
+out_dir: ../series
+seeds: [1, 2, 3]          # випадкових збурень немає: це повтори однакових умов
+cells:
+  - id: a1
+    controller: ../examples/visual_landmarks.py
+    config: visual_landmarks.yaml
+    set:
+      aircraft: {tracker: Cessna_172_NewPolars}
+      conditions: {solar_time: 13, time_speed: 0, clouds: {coverage: 0}, rain_intensity: 0, fog_intensity: 0}
+      acceptance:         # успіх: літак справді був у всіх 6 точках, без зіткнень
+        - {metric: route.all_confirmed, min: 1}
+        - {metric: run.collisions, max: 0}
+metrics:
+  points_confirmed: route.confirmed
+  points_credited: route.credited
+  error_m: position_estimate.filtered.total_m.rms
+  fix_fraction: position_estimate.filtered.fix_fraction
+  longest_gap_s: position_estimate.filtered.longest_gap_s

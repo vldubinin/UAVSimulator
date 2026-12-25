@@ -18,17 +18,21 @@ DEFAULTS: dict[str, Any] = {
     # Літаки (імена — `uavlab aircraft`); None — вибрані в меню. Для відтворюваної цілі за замовчуванням
     # діє клас, яким траєкторію записано; замінити його можна лише з override_recorded_target_class: true.
     "aircraft": {"tracker": None, "target": None, "override_recorded_target_class": False,
-                 "target_spawn_offset_m": None},
+                 "target_spawn_offset_m": None,
+                 "record_slot": None},   # AutoTrack: записати цей політ як траєкторію цілі в новий слот
     # Умови середовища на час сесії; {} — налаштування меню. Після сесії меню відновлюється. Ключі:
     # solar_time, time_speed, clouds {coverage, density, speed}, rain_intensity, fog_intensity,
     # street_lights_brightness, wind [...], ew_zones [...], start {latitude, longitude, altitude, heading_deg},
-    # turbulence {level: none|light|moderate або sigma_mps, length_scale_m, seed} — модель Драйдена,
+    # turbulence {level: none|light|moderate або sigma_mps, length_scale_m, height_agl_m, seed} — модель Драйдена
+    #   (height_agl_m — варіант для малих висот; sigma_mps тоді — вертикальна складова),
     # sensor_errors {seed, gps {horizontal_m, vertical_m, correlation_s, ew_shift_m, ew_loss_intensity},
     #   altimeter {noise_m, bias_m}, attitude {noise_deg, bias_deg}, gyro {noise_dps, bias_dps},
-    #   accelerometer {noise_mps2, bias_mps2}} — нулі означають ідеальні сенсори.
+    #   accelerometer {noise_mps2, bias_mps2}} — нулі означають ідеальні сенсори,
+    # sensors {altimeter, attitude_indicator, camera, drone_geo_position: true|false} — решта, як у меню.
     "conditions": {},
     # Дочекатися тайлів Cesium у точці старту до спавну літака.
-    "wait_for_tiles": {"enabled": False, "timeout_s": 180.0},
+    # max_errors — стільки відмов сервера плиток роблять прогін недійсним (null — не перевіряти).
+    "wait_for_tiles": {"enabled": False, "timeout_s": 180.0, "max_errors": 10},
     "control_rate_hz": 20.0,         # частота виклику step(); Controller.rate_hz має пріоритет
     "use_truth": True,
     # Синхронізація часу стенда і симулятора (Docs/14 «Синхронізація часу»):

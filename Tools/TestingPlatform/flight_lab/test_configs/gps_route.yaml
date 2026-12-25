@@ -1,0 +1,34 @@
+# А3: маршрут і закон наведення — як в А1, положення — із сенсора GPS (контроль без зору).
+name: "Маршрут за GPS (контроль без зору)"
+objective: "Пройти всі 6 точок маршруту А1 за показами GPS."
+start: auto
+mode: AutoTrack
+use_truth: false
+simulation:
+  fixed_step_s: 0.02
+  lockstep: {enabled: true, latency_s: 0.1}
+wait_for_tiles: {enabled: true}
+conditions:
+  start: {latitude: 50.04397583, longitude: 36.27446365, altitude: 400, heading_deg: 90}
+  sensors: {drone_geo_position: true}
+controller_params:
+  guidance: heading
+  cruise_speed_mps: 60
+  ground_altitude_m: 190
+  waypoint_radius_m: 100
+  # Вибрано за геометрією (series/a1_dev/scripts/route2.py): відрізки від 600 м, без петель, у зоні орієнтирів.
+  waypoints:
+    - [50.0418314, 36.2836318, 100.0]
+    - [50.0408164, 36.2932266, 90.0]
+    - [50.0456856, 36.3004532, 90.0]
+    - [50.0511598, 36.2989052, 90.0]
+    - [50.0527382, 36.2895127, 100.0]
+    - [50.0474756, 36.2832082, 70.0]
+  waypoint_credit_m: 80     # алгоритм зараховує ближче за критерій waypoint_radius_m: запас на похибку оцінки
+stop: {time_limit_s: 300, on_crash: true, progress_key: waypoints_reached, no_progress_s: 90}
+record:
+  extra_sources:
+    - ../../custom_objects_dataset/visual_autopilote/autopilote.py
+    - ../../custom_objects_dataset/visual_autopilote/autopilote_lookahead.py
+    - ../../custom_objects_dataset/visual_autopilote/common.py
+analysis: {enabled: false}

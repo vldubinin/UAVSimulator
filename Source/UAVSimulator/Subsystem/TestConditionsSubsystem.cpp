@@ -28,6 +28,18 @@ namespace
 	const FName CloudDensityParam(TEXT("Cloud_GlobalDensity"));
 	const FName CloudWindParam(TEXT("Layout_WindControls"));
 
+	/** Сенсори, які можна вмикати умовами: топік -> прапорець меню (він головний: StartSimulation копіює його в підсистему). */
+	const TMap<FString, bool AUAVSimulatorGameModeBase::*>& SensorFlags()
+	{
+		static const TMap<FString, bool AUAVSimulatorGameModeBase::*> Flags = {
+			{ TEXT("altimeter"),          &AUAVSimulatorGameModeBase::bEnableSensorAltimeter },
+			{ TEXT("attitude_indicator"), &AUAVSimulatorGameModeBase::bEnableSensorAttitudeIndicator },
+			{ TEXT("camera"),             &AUAVSimulatorGameModeBase::bEnableSensorCameraFrame },
+			{ TEXT("drone_geo_position"), &AUAVSimulatorGameModeBase::bEnableSensorGeoPosition },
+		};
+		return Flags;
+	}
+
 	template <typename TActor>
 	TActor* FindActor(const UWorld* World)
 	{
@@ -222,7 +234,7 @@ namespace
 
 	bool ParseTurbulence(const FJsonObject& Json, FDrydenTurbulence& Out, FString& OutError)
 	{
-		if (!CheckKeys(Json, { TEXT("level"), TEXT("sigma_mps"), TEXT("length_scale_m"), TEXT("seed") }, TEXT("turbulence"), OutError)
+		if (!CheckKeys(Json, { TEXT("level"), TEXT("sigma_mps"), TEXT("length_scale_m"), TEXT("height_agl_m"), TEXT("seed") }, TEXT("turbulence"), OutError)
 			|| !ReadSeed(Json, Out.Seed, OutError)) return false;
 
 		FString Level;
@@ -237,11 +249,18 @@ namespace
 			OutError = TEXT("turbulence: 'level' must be none | light | moderate");
 			return false;
 		}
-		TOptional<double> Sigma, Length;
+		if (Json.HasField(TEXT("length_scale_m")) && Json.HasField(TEXT("height_agl_m")))
+		{
+			OutError = TEXT("turbulence: 'height_agl_m' defines the length scales, do not set 'length_scale_m'");
+			return false;
+		}
+		TOptional<double> Sigma, Length, Height;
 		if (!ReadNumber(Json, TEXT("sigma_mps"), 0.0, 20.0, Sigma, OutError)
-			|| !ReadNumber(Json, TEXT("length_scale_m"), 10.0, 5000.0, Length, OutError)) return false;
+			|| !ReadNumber(Json, TEXT("length_scale_m"), 10.0, 5000.0, Length, OutError)
+			|| !ReadNumber(Json, TEXT("height_agl_m"), 3.048, 304.8, Height, OutError)) return false;
 		Out.SigmaMps     = Sigma.Get(Out.SigmaMps);
 		Out.LengthScaleM = Length.Get(Out.LengthScaleM);
+		Out.HeightAglM   = Height.Get(0.0);
 		return true;
 	}
 }
@@ -286,6 +305,10 @@ UTestConditionsSubsystem::FEnvironmentState UTestConditionsSubsystem::ReadState(
 	{
 		S.Turbulence   = Sim->GetTurbulence();
 		S.SensorErrors = Sim->SensorErrors;
+	}
+	if (const AUAVSimulatorGameModeBase* GM = World->GetAuthGameMode<AUAVSimulatorGameModeBase>())
+	{
+		for (const auto& Flag : SensorFlags()) S.Sensors.Add(Flag.Key, GM->*Flag.Value);
 	}
 
 	if (const UVolumetricCloudComponent* Cloud = FindCloudComponent(World))
@@ -348,6 +371,12 @@ void UTestConditionsSubsystem::ApplyState(const FEnvironmentState& S)
 		if (S.SensorErrors.IsSet()) Sim->SensorErrors = S.SensorErrors.GetValue();
 	}
 
+	if (AUAVSimulatorGameModeBase* GM = S.Sensors.Num() ? World->GetAuthGameMode<AUAVSimulatorGameModeBase>() : nullptr)
+	{
+		for (const auto& Sensor : S.Sensors) GM->*SensorFlags()[Sensor.Key] = Sensor.Value;
+		GM->UpdateSensorSettings();
+	}
+
 	if (S.EWZones.IsSet() || S.Wind.IsSet())
 	{
 		if (AEnvironmentActorManager* Env = FindActor<AEnvironmentActorManager>(World))
@@ -361,6 +390,13 @@ void UTestConditionsSubsystem::ApplyState(const FEnvironmentState& S)
 			{
 				Env->WindConfigurations = S.Wind.GetValue();
 				Env->RefreshWindVectors();
+			}
+			// Маркери зон в умовах стенда ховаємо: літак усередині великої зони, і непрозорий куб закриває
+			// основну камеру. На самі вітер і завади не впливає; RestoreConditions скидає Baseline до застосування.
+			if (Baseline.IsSet())
+			{
+				for (TActorIterator<AWindActor> It(World); It; ++It)   It->SetActorHiddenInGame(true);
+				for (TActorIterator<AEWZoneActor> It(World); It; ++It) It->SetActorHiddenInGame(true);
 			}
 		}
 		if (AUAVSimulatorGameModeBase* GM = World->GetAuthGameMode<AUAVSimulatorGameModeBase>())
@@ -382,7 +418,7 @@ bool UTestConditionsSubsystem::ParseConditions(const FJsonObject& Json, FEnviron
 
 	if (!CheckKeys(Json, { TEXT("solar_time"), TEXT("time_speed"), TEXT("clouds"), TEXT("rain_intensity"),
 		TEXT("fog_intensity"), TEXT("street_lights_brightness"), TEXT("wind"), TEXT("ew_zones"), TEXT("start"),
-		TEXT("turbulence"), TEXT("sensor_errors") },
+		TEXT("turbulence"), TEXT("sensor_errors"), TEXT("sensors") },
 		TEXT("conditions"), E)) return false;
 
 	if (!ReadNumber(Json, TEXT("solar_time"), 0.0, 24.0, S.SolarTime, E)) return false;
@@ -494,6 +530,30 @@ bool UTestConditionsSubsystem::ParseConditions(const FJsonObject& Json, FEnviron
 		S.SensorErrors = Parsed;
 	}
 
+	if (Json.HasField(TEXT("sensors")))
+	{
+		const TSharedPtr<FJsonObject>* Sensors = nullptr;
+		TArray<FString> Names;
+		SensorFlags().GetKeys(Names);
+		if (!Json.TryGetObjectField(TEXT("sensors"), Sensors))
+		{
+			E = TEXT("'sensors' must be an object {topic: true|false}");
+			return false;
+		}
+		if (!CheckKeys(**Sensors, TSet<FString>(Names), TEXT("sensors"), E)) return false;
+		for (const FString& Name : Names)
+		{
+			bool bEnabled = false;
+			if (!(*Sensors)->HasField(Name)) continue;
+			if (!(*Sensors)->TryGetBoolField(Name, bEnabled))
+			{
+				E = FString::Printf(TEXT("sensors.%s must be true or false"), *Name);
+				return false;
+			}
+			S.Sensors.Add(Name, bEnabled);
+		}
+	}
+
 	if (Json.HasField(TEXT("start")))
 	{
 		const TSharedPtr<FJsonObject>* Start = nullptr;
@@ -584,6 +644,15 @@ TSharedRef<FJsonObject> UTestConditionsSubsystem::DescribeActual() const
 		TSharedRef<FJsonObject> Turbulence = MakeShared<FJsonObject>();
 		Turbulence->SetNumberField(TEXT("sigma_mps"), S.Turbulence->SigmaMps);
 		Turbulence->SetNumberField(TEXT("length_scale_m"), S.Turbulence->LengthScaleM);
+		if (S.Turbulence->HeightAglM > 0.0)
+		{
+			double SigmaH, LengthH;
+			FDrydenTurbulence::LowAltitudeHorizontal(S.Turbulence->HeightAglM, S.Turbulence->SigmaMps, SigmaH, LengthH);
+			Turbulence->SetNumberField(TEXT("height_agl_m"), S.Turbulence->HeightAglM);
+			Turbulence->SetNumberField(TEXT("sigma_horizontal_mps"), SigmaH);
+			Turbulence->SetNumberField(TEXT("length_horizontal_m"), LengthH);
+			Turbulence->SetNumberField(TEXT("length_scale_m"), S.Turbulence->HeightAglM);
+		}
 		Turbulence->SetNumberField(TEXT("seed"), S.Turbulence->Seed);
 		Out->SetObjectField(TEXT("turbulence"), Turbulence);
 	}

@@ -12,6 +12,7 @@ Bench — головний цикл стенда:
 
 from __future__ import annotations
 
+import math
 import time
 import traceback
 from pathlib import Path
@@ -25,6 +26,7 @@ from .controller import Command, Context, load_controller
 from .observation import BINARY_TOPICS, LazySensors, Observation, Truth, parse_payload
 from .recorder import SessionRecorder
 from .stop_criteria import StopCriteria
+from .tile_watch import HINT as TILE_HINT, TileWatch
 from .transport import CommandClient, SensorBusClient, SessionClient, SessionUnavailable
 
 TRUTH_TOPIC = "flight_truth"
@@ -110,7 +112,7 @@ def _start_fields(cfg: dict) -> dict:
         fields["lockstep"] = {"latency_s": float(lock.get("latency_s", 0.0)), "timeout_s": float(lock.get("timeout_s", 120.0))}
     air = cfg.get("aircraft") or {}
     for key, name in (("tracker", "tracker_class"), ("target", "target_class"),
-                      ("target_spawn_offset_m", "target_spawn_offset_m")):
+                      ("target_spawn_offset_m", "target_spawn_offset_m"), ("record_slot", "record_slot")):
         if air.get(key) is not None:
             fields[name] = air[key]
     if air.get("override_recorded_target_class"):
@@ -140,6 +142,25 @@ def _wait_for_tiles(session: SessionClient, fields: dict, timeout_s: float) -> f
         time.sleep(0.25)
 
 
+TILE_CHECK_S = 5.0           # як часто перевіряти відмови сервера плиток, с годинника ПК
+START_TOLERANCE_M = 20.0     # перший пакет може надійти за кілька кадрів після старту
+START_TOLERANCE_DEG = 5.0
+
+
+def start_pose_error(start: dict, truth: Optional[dict]) -> Optional[str]:
+    """Чи літак справді стартував із conditions.start. Опис розбіжності або None."""
+    geo = (truth or {}).get("geo") or {}
+    if not geo or truth.get("heading_deg") is None:
+        return None
+    east = (geo["longitude"] - start["longitude"]) * math.cos(math.radians(start["latitude"])) * 111_320.0
+    north = (geo["latitude"] - start["latitude"]) * 111_320.0
+    distance = math.hypot(east, north, geo["altitude_m"] - start["altitude"])
+    turn = abs((truth["heading_deg"] - start["heading_deg"] + 180.0) % 360.0 - 180.0)
+    if distance <= START_TOLERANCE_M and turn <= START_TOLERANCE_DEG:
+        return None
+    return f"старт не збігається з conditions.start: {distance:.0f} м, курс {turn:.0f}°"
+
+
 def run_test(controller_path: str | Path, cfg: dict) -> Path:
     controller_path = Path(controller_path).resolve()
     controller = load_controller(controller_path, cfg.get("controller_class"))
@@ -153,6 +174,8 @@ def run_test(controller_path: str | Path, cfg: dict) -> Path:
         raise SystemExit("[uavlab] Покроковий режим (simulation.lockstep) працює лише зі start: auto.")
     commands = CommandClient(zctx, ep["commands"], lockstep=lockstep)
     session = SessionClient(zctx, ep["control"], ep["events"])
+    tiles = TileWatch((cfg.get("wait_for_tiles") or {}).get("max_errors", 10))
+    tiles_checked = time.monotonic()
 
     _log(f"Тест: {cfg['name']}  |  алгоритм: {controller_path.name} ({type(controller).__name__})")
 
@@ -196,6 +219,9 @@ def run_test(controller_path: str | Path, cfg: dict) -> Path:
             _log("УВАГА: автопілот (UAttitudeControlComponent) не активний — команди не впливатимуть на літак. "
                  "Використовуйте режим AutoTrack або PlaybackAndAutoTrack.")
         _report_time_mode(resp, sim_cfg)
+        if fields.get("record_slot") and resp.get("record_slot") != fields["record_slot"]:
+            session.try_request("STOP", reason="record_unavailable")
+            raise SystemExit("[uavlab] Збірка Unreal не вміє записувати траєкторію (record_slot) — перезберіть C++ модуль.")
         if lockstep and not resp.get("lockstep_active"):
             session.try_request("STOP", reason="lockstep_unavailable")
             raise SystemExit("[uavlab] Unreal не ввімкнув покроковий режим: потрібні автопілот (AutoTrack / "
@@ -238,7 +264,10 @@ def run_test(controller_path: str | Path, cfg: dict) -> Path:
         recorder.add_event(ev)
     _log(f"Запис сесії: {recorder.dir.resolve()}")
 
-    ctx = Context(manifest=manifest, params=dict(cfg.get("controller_params") or {}),
+    start_pose = (cfg.get("conditions") or {}).get("start")
+    start_pose = {k: float(v) for k, v in start_pose.items()} if start_pose else None
+    start_checked = start_pose is None
+    ctx = Context(manifest=manifest, params=dict(cfg.get("controller_params") or {}), start_pose=start_pose,
                   session_id=session_id, session_dir=recorder.dir)
     controller.ctx = ctx
 
@@ -348,6 +377,21 @@ def run_test(controller_path: str | Path, cfg: dict) -> Path:
                 continue
 
             truth_obj = Truth(latest_truth) if isinstance(latest_truth, dict) else None
+            if not start_checked and isinstance(latest_truth, dict):
+                start_checked = True
+                mismatch = start_pose_error(start_pose, latest_truth)
+                if mismatch:
+                    _log(f"ПОМИЛКА: {mismatch}")
+                    recorder.add_event({"type": "bench", "kind": "start_mismatch", "detail": mismatch})
+                    stop_reason = "start_mismatch"
+                    break
+            if time.monotonic() - tiles_checked > TILE_CHECK_S:
+                tiles_checked = time.monotonic()
+                if tiles.failed():
+                    _log(f"ПОМИЛКА: {TILE_HINT}")
+                    recorder.add_event({"type": "bench", "kind": "tiles_unavailable", "errors": tiles.errors})
+                    stop_reason = "tiles_unavailable"
+                    break
             reason = stop.check_truth(latest_bus_time, truth_obj)
             if reason:
                 stop_reason = reason

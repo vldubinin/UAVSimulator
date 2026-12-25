@@ -1,0 +1,27 @@
+# А2: супровід цілі за камерою. method: csrt (А2а, без нейромережі) або detector (А2б, YOLO + фільтр Калмана).
+name: "Супровід рухомої цілі за камерою"
+objective: "160 с утримувати ціль у кадрі та дальність близько 40 м без зіткнень."
+start: auto
+mode: PlaybackAndAutoTrack
+scenario_slot: TargetA2_v1
+use_truth: false
+aircraft: {tracker: Cessna_172_NewPolars, target_spawn_offset_m: 30}
+simulation:
+  fixed_step_s: 0.02
+  lockstep: {enabled: true, latency_s: 0.1}
+wait_for_tiles: {enabled: true}
+conditions:
+  start: {latitude: 50.04397583, longitude: 36.27446365, altitude: 400, heading_deg: 90}
+  sensors: {camera: true, attitude_indicator: true}   # власні крен і тангаж; положення й дальності алгоритм не отримує
+controller_params:
+  method: csrt
+  desired_range_m: 40      # далі ≈60 м крило цілі в кадрі 640x480 тонше за піксель, і детектор її не бачить
+  initial_range_m: 44      # зсув спавну 30 м + 14 м: на стільки стартує фактична дальність
+  target_span_m: 11
+  camera_hfov_deg: 90
+  weights: yolo26n.pt      # лише для detector: загальна модель COCO, клас airplane
+  detector_imgsz: 960
+  detector_conf: 0.05      # низький поріг: чужі рамки відсіває прогноз
+  target_class: airplane
+stop: {time_limit_s: 160, on_crash: true}
+analysis: {enabled: false}

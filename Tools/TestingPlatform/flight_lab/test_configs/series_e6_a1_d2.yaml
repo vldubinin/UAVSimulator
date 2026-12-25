@@ -1,0 +1,114 @@
+# Е6, А1 + Д2: в одному прогоні змінюється лише один чинник. Запуск — через конвеєр із навчанням d2. НЕ запускалась.
+# Вітер (10 м/с з півночі, зона 3 км) і зона РЕБ — ПРОПОЗИЦІЯ: план їх сили не задає. A1 GPS не використовує, тож РЕБ — контроль.
+name: e6_a1_d2
+out_dir: ../series
+seeds: [1, 2, 3, 4, 5]
+shuffle_seed: 61
+start_jitter: {position_m: 40, altitude_m: 10, heading_deg: 10}   # інакше повтори без збурень збігаються
+cells:
+  - id: a1_nominal
+    controller: ../examples/visual_landmarks.py
+    config: visual_landmarks.yaml
+    set:
+      aircraft: {tracker: Cessna_172_NewPolars}
+      controller_params: {weights: "${train.d2}"}
+      conditions: {solar_time: 13, time_speed: 0, clouds: {coverage: 0}, rain_intensity: 0, fog_intensity: 0}
+      acceptance:
+        - {metric: route.all_confirmed, min: 1}
+        - {metric: run.collisions, max: 0}
+  - id: a1_time_08
+    controller: ../examples/visual_landmarks.py
+    config: visual_landmarks.yaml
+    set:
+      aircraft: {tracker: Cessna_172_NewPolars}
+      controller_params: {weights: "${train.d2}"}
+      conditions: {time_speed: 0, clouds: {coverage: 0}, rain_intensity: 0, fog_intensity: 0, solar_time: 8}
+      acceptance:
+        - {metric: route.all_confirmed, min: 1}
+        - {metric: run.collisions, max: 0}
+  - id: a1_time_19
+    controller: ../examples/visual_landmarks.py
+    config: visual_landmarks.yaml
+    set:
+      aircraft: {tracker: Cessna_172_NewPolars}
+      controller_params: {weights: "${train.d2}"}
+      conditions: {time_speed: 0, clouds: {coverage: 0}, rain_intensity: 0, fog_intensity: 0, solar_time: 19}
+      acceptance:
+        - {metric: route.all_confirmed, min: 1}
+        - {metric: run.collisions, max: 0}
+  - id: a1_time_01
+    controller: ../examples/visual_landmarks.py
+    config: visual_landmarks.yaml
+    set:
+      aircraft: {tracker: Cessna_172_NewPolars}
+      controller_params: {weights: "${train.d2}"}
+      conditions: {time_speed: 0, clouds: {coverage: 0}, rain_intensity: 0, fog_intensity: 0, solar_time: 1}
+      acceptance:
+        - {metric: route.all_confirmed, min: 1}
+        - {metric: run.collisions, max: 0}
+  - id: a1_clouds_05
+    controller: ../examples/visual_landmarks.py
+    config: visual_landmarks.yaml
+    set:
+      aircraft: {tracker: Cessna_172_NewPolars}
+      controller_params: {weights: "${train.d2}"}
+      conditions: {solar_time: 13, time_speed: 0, rain_intensity: 0, fog_intensity: 0, clouds: {coverage: 0.5}}
+      acceptance:
+        - {metric: route.all_confirmed, min: 1}
+        - {metric: run.collisions, max: 0}
+  - id: a1_clouds_10
+    controller: ../examples/visual_landmarks.py
+    config: visual_landmarks.yaml
+    set:
+      aircraft: {tracker: Cessna_172_NewPolars}
+      controller_params: {weights: "${train.d2}"}
+      conditions: {solar_time: 13, time_speed: 0, rain_intensity: 0, fog_intensity: 0, clouds: {coverage: 1.0}}
+      acceptance:
+        - {metric: route.all_confirmed, min: 1}
+        - {metric: run.collisions, max: 0}
+  - id: a1_rain_05
+    controller: ../examples/visual_landmarks.py
+    config: visual_landmarks.yaml
+    set:
+      aircraft: {tracker: Cessna_172_NewPolars}
+      controller_params: {weights: "${train.d2}"}
+      conditions: {solar_time: 13, time_speed: 0, clouds: {coverage: 0}, fog_intensity: 0, rain_intensity: 0.5}
+      acceptance:
+        - {metric: route.all_confirmed, min: 1}
+        - {metric: run.collisions, max: 0}
+  - id: a1_rain_10
+    controller: ../examples/visual_landmarks.py
+    config: visual_landmarks.yaml
+    set:
+      aircraft: {tracker: Cessna_172_NewPolars}
+      controller_params: {weights: "${train.d2}"}
+      conditions: {solar_time: 13, time_speed: 0, clouds: {coverage: 0}, fog_intensity: 0, rain_intensity: 1.0}
+      acceptance:
+        - {metric: route.all_confirmed, min: 1}
+        - {metric: run.collisions, max: 0}
+  - id: a1_ew
+    controller: ../examples/visual_landmarks.py
+    config: visual_landmarks.yaml
+    set:
+      aircraft: {tracker: Cessna_172_NewPolars}
+      controller_params: {weights: "${train.d2}"}
+      conditions: {solar_time: 13, time_speed: 0, clouds: {coverage: 0}, rain_intensity: 0, fog_intensity: 0, ew_zones: [{latitude: 50.0467, longitude: 36.2897, height: 280, radius: 600}]}
+      acceptance:
+        - {metric: route.all_confirmed, min: 1}
+        - {metric: run.collisions, max: 0}
+  - id: a1_wind
+    controller: ../examples/visual_landmarks.py
+    config: visual_landmarks.yaml
+    set:
+      aircraft: {tracker: Cessna_172_NewPolars}
+      controller_params: {weights: "${train.d2}"}
+      conditions: {solar_time: 13, time_speed: 0, clouds: {coverage: 0}, rain_intensity: 0, fog_intensity: 0, wind: [{start_latitude: 50.0600, start_longitude: 36.2850, start_height: 280, end_latitude: 50.0350, end_longitude: 36.2850, end_height: 280, speed: 10, radius: 3000}]}
+      acceptance:
+        - {metric: route.all_confirmed, min: 1}
+        - {metric: run.collisions, max: 0}
+metrics:
+  points_confirmed: route.confirmed
+  time_s: run.sim_duration_s
+  error_m: position_estimate.filtered.total_m.rms
+  fix_fraction: position_estimate.filtered.fix_fraction
+  longest_gap_s: position_estimate.filtered.longest_gap_s

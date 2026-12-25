@@ -1,0 +1,46 @@
+# Е6, А3 (GPS): контроль без зору. НЕ запускалась. Сила вітру, зсув РЕБ (150 м) і похибки GPS — ПРОПОЗИЦІЯ.
+name: e6_a3
+out_dir: ../series
+seeds: [1, 2, 3, 4, 5]
+shuffle_seed: 62
+start_jitter: {position_m: 40, altitude_m: 10, heading_deg: 10}   # інакше повтори без збурень збігаються
+cells:
+  - id: a3_nominal
+    controller: ../examples/gps_route.py
+    config: gps_route.yaml
+    set:
+      aircraft: {tracker: Cessna_172_NewPolars}
+      conditions: {solar_time: 13, time_speed: 0, clouds: {coverage: 0}, rain_intensity: 0, fog_intensity: 0}
+      acceptance:
+        - {metric: route.all_confirmed, min: 1}
+        - {metric: run.collisions, max: 0}
+  - id: a3_wind
+    controller: ../examples/gps_route.py
+    config: gps_route.yaml
+    set:
+      aircraft: {tracker: Cessna_172_NewPolars}
+      conditions: {solar_time: 13, time_speed: 0, clouds: {coverage: 0}, rain_intensity: 0, fog_intensity: 0, wind: [{start_latitude: 50.0600, start_longitude: 36.2850, start_height: 280, end_latitude: 50.0350, end_longitude: 36.2850, end_height: 280, speed: 10, radius: 3000}]}
+      acceptance:
+        - {metric: route.all_confirmed, min: 1}
+        - {metric: run.collisions, max: 0}
+  - id: a3_ew
+    controller: ../examples/gps_route.py
+    config: gps_route.yaml
+    set:
+      aircraft: {tracker: Cessna_172_NewPolars}
+      conditions: {solar_time: 13, time_speed: 0, clouds: {coverage: 0}, rain_intensity: 0, fog_intensity: 0, ew_zones: [{latitude: 50.0467, longitude: 36.2897, height: 280, radius: 600}], sensor_errors: {gps: {ew_shift_m: 150}}}
+      acceptance:
+        - {metric: route.all_confirmed, min: 1}
+        - {metric: run.collisions, max: 0}
+  - id: a3_sensor_errors
+    controller: ../examples/gps_route.py
+    config: gps_route.yaml
+    set:
+      aircraft: {tracker: Cessna_172_NewPolars}
+      conditions: {solar_time: 13, time_speed: 0, clouds: {coverage: 0}, rain_intensity: 0, fog_intensity: 0, sensor_errors: {gps: {horizontal_m: 3, vertical_m: 5, correlation_s: 60}}}
+      acceptance:
+        - {metric: route.all_confirmed, min: 1}
+        - {metric: run.collisions, max: 0}
+metrics:
+  points_confirmed: route.confirmed
+  time_s: run.sim_duration_s

@@ -1,0 +1,17 @@
+# Е0 без камери: п’ять однакових польотів за GPS (А3). Умова: різниця ≤ 1 м і ≤ 0,5°. Відділяє повторюваність динаміки від камери й детектора.
+name: e0_repeat_gps
+out_dir: ../series
+seeds: [1, 2, 3, 4, 5]
+cells:
+  - id: a3
+    controller: ../examples/gps_route.py
+    config: gps_route_route1.yaml
+    set:
+      aircraft: {tracker: Cessna_172_NewPolars}
+      conditions: {solar_time: 12, time_speed: 0, clouds: {coverage: 0}, rain_intensity: 0, fog_intensity: 0}
+      acceptance:
+        - {metric: route.all_confirmed, min: 1}
+        - {metric: run.collisions, max: 0}
+metrics:
+  points_confirmed: route.confirmed
+  time_s: run.sim_duration_s

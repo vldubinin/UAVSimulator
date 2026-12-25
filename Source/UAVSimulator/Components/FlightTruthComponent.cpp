@@ -7,7 +7,9 @@
 #include "UAVSimulator/Actor/EWZoneActor.h"
 
 #include "Components/StaticMeshComponent.h"
+#include "EngineUtils.h"
 #include "Misc/App.h"
+#include "UAVSimulator/Actor/Airplane.h"
 #include "GameFramework/Actor.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
@@ -128,6 +130,20 @@ void UFlightTruthComponent::CaptureState(float DeltaTime)
 
 	Root->SetObjectField(TEXT("velocity_mps"), MakeVec(VelocityCmS / 100.0));
 
+	// ── Ціль у режимах відтворення: еталон для оцінки супроводу ───────────────
+	for (TActorIterator<AAirplane> It(GetWorld()); It; ++It)
+	{
+		if (*It == GetOwner() || !It->ActorHasTag(TEXT("Target"))) continue;
+		const FVector ToTarget = (It->GetActorLocation() - LocationCm) / 100.0;
+		TSharedRef<FJsonObject> Pursued = MakeShared<FJsonObject>();
+		Pursued->SetNumberField(TEXT("range_m"), ToTarget.Size());
+		Pursued->SetNumberField(TEXT("ahead_m"), FVector::DotProduct(ToTarget, Forward));
+		Pursued->SetNumberField(TEXT("right_m"), FVector::DotProduct(ToTarget, Right));
+		Pursued->SetNumberField(TEXT("up_m"),    FVector::DotProduct(ToTarget, Up));
+		Root->SetObjectField(TEXT("pursuit_target"), Pursued);
+		break;
+	}
+
 	// ── Орієнтація й кутові швидкості ─────────────────────────────────────────
 	{
 		TSharedRef<FJsonObject> Att = MakeShared<FJsonObject>();
@@ -142,7 +158,7 @@ void UFlightTruthComponent::CaptureState(float DeltaTime)
 	Root->SetNumberField(TEXT("yaw_rate_world_dps"), AngVelWorldDeg.Z);
 
 	// ── Аеродинаміка ──────────────────────────────────────────────────────────
-	const double Speed = VelocityCmS.Size();
+	const FVector AirVelocityCmS = FlightDynamics ? FlightDynamics->GetAirVelocity() : VelocityCmS;
 	if (FlightDynamics)
 	{
 		Root->SetNumberField(TEXT("airspeed_mps"), FlightDynamics->GetAirspeed());
@@ -150,10 +166,10 @@ void UFlightTruthComponent::CaptureState(float DeltaTime)
 		Root->SetNumberField(TEXT("throttle"),     FlightDynamics->CurrentThrottle);
 		Root->SetNumberField(TEXT("thrust_n"),     FlightDynamics->CurrentThrustN);
 	}
-	if (Speed > 1.0)
+	if (AirVelocityCmS.Size() > 1.0)
 	{
-		const double Sideslip = FMath::RadiansToDegrees(FMath::Atan2(FVector::DotProduct(VelocityCmS, Right),
-		                                                             FVector::DotProduct(VelocityCmS, Forward)));
+		const double Sideslip = FMath::RadiansToDegrees(FMath::Atan2(FVector::DotProduct(AirVelocityCmS, Right),
+		                                                             FVector::DotProduct(AirVelocityCmS, Forward)));
 		Root->SetNumberField(TEXT("sideslip_deg"), Sideslip);
 	}
 

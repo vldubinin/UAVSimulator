@@ -45,6 +45,7 @@ class Context:
     """Те, що стенд дає алгоритму: маніфест умов тесту, параметри з конфігу, логування."""
     manifest: dict = field(default_factory=dict)
     params: dict = field(default_factory=dict)
+    start_pose: Optional[dict] = None  # conditions.start: {latitude, longitude, altitude, heading_deg}
     session_id: str = ""
     session_dir: Optional[Path] = None
     _logs: dict[str, Any] = field(default_factory=dict, repr=False)

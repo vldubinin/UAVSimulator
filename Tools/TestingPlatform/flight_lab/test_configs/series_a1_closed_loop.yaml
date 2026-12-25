@@ -1,0 +1,13 @@
+# Перевірка А1 у замкненому контурі: три польоти повним маршрутом, наявні ваги full-set-best.pt.
+name: a1_closed_loop
+out_dir: ../series
+seeds: [1, 2, 3]          # випадкових збурень немає: це повтори однакових умов
+cells:
+  - id: a1
+    controller: ../examples/visual_landmarks.py
+    config: visual_landmarks_route1.yaml
+    set: {aircraft: {tracker: Cessna_172_NewPolars}}
+metrics:
+  points: controller_logs.waypoints_reached.max
+  error_m: position_estimate.filtered.total_m.rms
+  fix_fraction: position_estimate.filtered.fix_fraction

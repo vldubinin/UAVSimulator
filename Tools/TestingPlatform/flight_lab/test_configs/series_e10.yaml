@@ -1,0 +1,51 @@
+# Е10, Т3 і Т4 на К1: однакові зерна для А1 і А3, щоб пориви збігалися. Рівень «немає» — з Е6. Потрібна збірка з height_agl_m. НЕ запускалась.
+name: e10_k1
+out_dir: ../series
+seeds: [1, 2, 3, 4, 5]
+shuffle_seed: 10
+start_jitter: {position_m: 40, altitude_m: 10, heading_deg: 10}   # інакше повтори без збурень збігаються
+cells:
+  - id: a1_light
+    controller: ../examples/visual_landmarks.py
+    config: visual_landmarks.yaml
+    set:
+      aircraft: {tracker: Cessna_172_NewPolars}
+      controller_params: {weights: "${train.d2}"}
+      conditions: {solar_time: 13, time_speed: 0, clouds: {coverage: 0}, rain_intensity: 0, fog_intensity: 0, turbulence: {level: light, height_agl_m: 80}}
+      acceptance:
+        - {metric: route.all_confirmed, min: 1}
+        - {metric: run.collisions, max: 0}
+  - id: a3_light
+    controller: ../examples/gps_route.py
+    config: gps_route.yaml
+    set:
+      aircraft: {tracker: Cessna_172_NewPolars}
+      conditions: {solar_time: 13, time_speed: 0, clouds: {coverage: 0}, rain_intensity: 0, fog_intensity: 0, turbulence: {level: light, height_agl_m: 80}}
+      acceptance:
+        - {metric: route.all_confirmed, min: 1}
+        - {metric: run.collisions, max: 0}
+  - id: a1_moderate
+    controller: ../examples/visual_landmarks.py
+    config: visual_landmarks.yaml
+    set:
+      aircraft: {tracker: Cessna_172_NewPolars}
+      controller_params: {weights: "${train.d2}"}
+      conditions: {solar_time: 13, time_speed: 0, clouds: {coverage: 0}, rain_intensity: 0, fog_intensity: 0, turbulence: {level: moderate, height_agl_m: 80}}
+      acceptance:
+        - {metric: route.all_confirmed, min: 1}
+        - {metric: run.collisions, max: 0}
+  - id: a3_moderate
+    controller: ../examples/gps_route.py
+    config: gps_route.yaml
+    set:
+      aircraft: {tracker: Cessna_172_NewPolars}
+      conditions: {solar_time: 13, time_speed: 0, clouds: {coverage: 0}, rain_intensity: 0, fog_intensity: 0, turbulence: {level: moderate, height_agl_m: 80}}
+      acceptance:
+        - {metric: route.all_confirmed, min: 1}
+        - {metric: run.collisions, max: 0}
+metrics:
+  points_confirmed: route.confirmed
+  time_s: run.sim_duration_s
+  error_m: position_estimate.filtered.total_m.rms
+  fix_fraction: position_estimate.filtered.fix_fraction
+  longest_gap_s: position_estimate.filtered.longest_gap_s

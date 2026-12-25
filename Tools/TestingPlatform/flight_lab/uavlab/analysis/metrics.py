@@ -269,6 +269,42 @@ def position_estimate_metrics(steps: pd.DataFrame, truth: pd.DataFrame) -> Optio
 
 # ── головна функція ───────────────────────────────────────────────────────────
 
+def route_metrics(truth: pd.DataFrame, events: list[dict], params: dict, window_s: float = 5.0) -> Optional[dict]:
+    """
+    Чи літак СПРАВДІ був у кожній зарахованій точці маршруту: алгоритм зараховує їх за власною оцінкою, і хибна
+    оцінка дає хибну точку. Підтверджено — справжня відстань у межах радіуса не далі window_s від зарахування.
+    """
+    waypoints, radius = params.get("waypoints"), float(params.get("waypoint_radius_m", 100.0))
+    t = truth["sim_time"].to_numpy(dtype=float)
+    lat, lon, alt = (_col(truth, f"geo.{c}") for c in ("latitude", "longitude", "altitude_m"))
+    reached = [e for e in events if e.get("kind") == "waypoint_reached" and e.get("t") is not None]
+    if not waypoints or lat is None or lon is None or alt is None:
+        return None
+    points = []
+    for e in reached:
+        w = waypoints[int(e["index"])]
+        d = np.sqrt(((lon - w[1]) * np.cos(np.radians(w[0])) * DEG_M) ** 2 + ((lat - w[0]) * DEG_M) ** 2
+                    + (alt - float(params.get("ground_altitude_m", 0.0)) - w[2]) ** 2)
+        near = float(np.nanmin(d[np.abs(t - float(e["t"])) <= window_s], initial=np.inf))
+        points.append({"index": int(e["index"]), "true_distance_at_credit_m": _r(np.interp(float(e["t"]), t, d), 1),
+                       "min_true_distance_m": _r(near, 1), "confirmed": bool(near <= radius)})
+    confirmed = sum(p["confirmed"] for p in points)
+    return {"planned": len(waypoints), "credited": len(points), "confirmed": confirmed,
+            "all_confirmed": float(confirmed == len(waypoints)), "points": points}
+
+
+def pursuit_metrics(truth: pd.DataFrame, hfov_deg: float, aspect: float) -> Optional[dict]:
+    """Супровід цілі за еталоном: дальність і частка часу, коли ціль у полі зору камери вздовж осі літака."""
+    distance, ahead, right, up = (_col(truth, f"pursuit_target.{c}") for c in ("range_m", "ahead_m", "right_m", "up_m"))
+    if distance is None:
+        return None
+    half = np.tan(np.radians(hfov_deg / 2.0))
+    in_view = (ahead > 0) & (np.abs(right) < half * ahead) & (np.abs(up) < half / aspect * ahead)
+    off_axis = np.degrees(np.arctan2(np.hypot(right, up), ahead))
+    return {"range_m": _stats(distance), "off_axis_deg": _stats(off_axis), "in_view_fraction": _r(in_view.mean()),
+            "final_range_m": _r(distance[-1]), "final_in_view": bool(in_view[-1])}
+
+
 def compute_metrics(session: dict) -> dict:
     truth: pd.DataFrame = session["truth"]
     steps: pd.DataFrame = session["steps"]
@@ -414,6 +450,14 @@ def compute_metrics(session: dict) -> dict:
         position = position_estimate_metrics(steps, truth)
         if position:
             m["position_estimate"] = position
+
+    params = (session.get("config") or {}).get("controller_params") or {}
+    route = route_metrics(truth, events, params)
+    if route:
+        m["route"] = route
+    pursuit = pursuit_metrics(truth, float(params.get("camera_hfov_deg", 90.0)), 4.0 / 3.0)
+    if pursuit:
+        m["pursuit"] = pursuit
 
     # ── зв'язок / таймінг з боку Unreal ──────────────────────────────────
     link: dict[str, Any] = {}

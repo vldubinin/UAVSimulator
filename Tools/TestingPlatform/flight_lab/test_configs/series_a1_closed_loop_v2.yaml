@@ -1,0 +1,20 @@
+# А1 у замкненому контурі, залікові польоти: повний маршрут, наявні ваги full-set-best.pt. Параметри після початку не змінювати.
+# Перед запуском перезапустити Play (сеанс плиток). Перша серія, a1_closed_loop, — стара версія алгоритму (0 з 6 точок).
+name: a1_closed_loop_v2
+out_dir: ../series
+seeds: [1, 2, 3]          # випадкових збурень немає: це повтори однакових умов
+cells:
+  - id: a1
+    controller: ../examples/visual_landmarks.py
+    config: visual_landmarks_route1.yaml
+    set:
+      aircraft: {tracker: Cessna_172_NewPolars}
+      acceptance:         # успіх: літак справді був у всіх 6 точках, без зіткнень
+        - {metric: route.all_confirmed, min: 1}
+        - {metric: run.collisions, max: 0}
+metrics:
+  points_confirmed: route.confirmed
+  points_credited: route.credited
+  error_m: position_estimate.filtered.total_m.rms
+  fix_fraction: position_estimate.filtered.fix_fraction
+  longest_gap_s: position_estimate.filtered.longest_gap_s

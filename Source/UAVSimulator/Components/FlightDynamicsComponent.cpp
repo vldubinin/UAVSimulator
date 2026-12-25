@@ -6,6 +6,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Curves/CurveFloat.h"
 #include "Engine/Engine.h"
+#include "UAVSimulator/Subsystem/UAVSimulationSubsystem.h"
 #include "UAVSimulator/Util/AerodynamicDebugRenderer.h"
 
 UFlightDynamicsComponent::UFlightDynamicsComponent()
@@ -341,10 +342,18 @@ void UFlightDynamicsComponent::UpdateVortexWake()
 	}
 }
 
+FVector UFlightDynamicsComponent::GetAirVelocity() const
+{
+	const FVector Velocity = PhysicsState->GetLinearVelocity();
+	const UWorld* World = GetWorld();
+	const UUAVSimulationSubsystem* Subsystem = World ? World->GetSubsystem<UUAVSimulationSubsystem>() : nullptr;
+	return Subsystem ? Velocity - Subsystem->GetWindVelocityAtLocation(PhysicsState->GetCenterOfMass()) : Velocity;
+}
+
 float UFlightDynamicsComponent::GetAngleOfAttack() const
 {
 	if (!PhysicsState) return 0.f;
-	const FVector Vel = PhysicsState->GetLinearVelocity();
+	const FVector Vel = GetAirVelocity();
 	if (Vel.IsNearlyZero()) return 0.f;
 	AActor* Owner = GetOwner();
 	if (!Owner) return 0.f;

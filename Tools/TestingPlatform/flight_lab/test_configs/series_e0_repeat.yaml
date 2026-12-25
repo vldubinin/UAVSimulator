@@ -1,0 +1,20 @@
+# Е0: п'ять однакових номінальних польотів. Умова переходу: різниця ≤ 1 м і ≤ 0,5°. Зсуву старту навмисно немає. НЕ запускалась.
+name: e0_repeat
+out_dir: ../series
+seeds: [1, 2, 3, 4, 5]
+cells:
+  - id: a1
+    controller: ../examples/visual_landmarks.py
+    config: visual_landmarks_route1.yaml
+    set:
+      aircraft: {tracker: Cessna_172_NewPolars}
+      conditions: {solar_time: 12, time_speed: 0, clouds: {coverage: 0}, rain_intensity: 0, fog_intensity: 0}
+      acceptance:
+        - {metric: route.all_confirmed, min: 1}
+        - {metric: run.collisions, max: 0}
+metrics:
+  points_confirmed: route.confirmed
+  time_s: run.sim_duration_s
+  error_m: position_estimate.filtered.total_m.rms
+  fix_fraction: position_estimate.filtered.fix_fraction
+  longest_gap_s: position_estimate.filtered.longest_gap_s

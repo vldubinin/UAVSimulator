@@ -1,5 +1,6 @@
 """Цикл покращення (llm | optuna | hybrid) і серії на аналітичній «симуляції» замість Unreal."""
 import json
+import math
 import shutil
 import tempfile
 import unittest
@@ -8,7 +9,7 @@ from unittest import mock
 
 import yaml
 
-from uavlab import improve
+from uavlab import improve, pause
 from uavlab.config import load_config
 from uavlab.improve import tuner
 from uavlab.series import Series
@@ -55,7 +56,9 @@ class Base(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         fake_flight.calls, fake_analyze.llm, FakeAgent.calls = [], 0, 0
         for target, new in (("uavlab.improve._run_version", fake_flight), ("uavlab.analysis.analyze_session", fake_analyze),
-                            ("uavlab.improve.ChangeAgent", FakeAgent), ("time.sleep", lambda s: None)):
+                            ("uavlab.improve.ChangeAgent", FakeAgent), ("time.sleep", lambda s: None),
+                            ("uavlab.pause.unreal_alive", lambda: True),
+                            ("uavlab.pause.PAUSE_FILE", self.tmp / "pause")):
             p = mock.patch(target, new)
             p.start()
             self.addCleanup(p.stop)
@@ -126,7 +129,52 @@ class ImproveTest(Base):
         self.assertEqual(losses, sorted(losses))
 
 
+    def test_pause_between_stages_resumes_identically(self):
+        full = self.go("optuna")
+        shutil.rmtree(self.tmp / "runs")
+        n = len(fake_flight.calls)
+
+        def flight(*a, **k):
+            if len(fake_flight.calls) == n + 3:
+                pause.set_pause()                                 # під час 4-го польоту
+            return fake_flight(*a, **k)
+        with mock.patch("uavlab.improve._run_version", flight), self.assertRaises(pause.Paused):
+            self.go("optuna")
+        self.assertEqual(len(fake_flight.calls), n + 4)           # поточний політ завершено, новий не почато
+        run = next((self.tmp / "runs").iterdir())
+        with self.assertRaises(pause.Paused):
+            improve.resume_improve(run)
+        pause.clear()
+        improve.resume_improve(run)
+        again = json.loads((run / "summary.json").read_text(encoding="utf-8"))
+        self.assertEqual([h["autopilot_pid"] for h in full["history"]], [h["autopilot_pid"] for h in again["history"]])
+        self.assertEqual(len(fake_flight.calls), 2 * n)
+
+
 class SeriesTest(Base):
+    def test_pause_and_closed_unreal_do_not_cost_attempts(self):
+        s = self.make()
+
+        def flight(*a, **k):
+            if len(fake_flight.calls) == 2:
+                pause.set_pause()
+            return fake_flight(*a, **k)
+        with self.assertRaises(pause.Paused) as e:
+            s.run(flight)
+        self.assertEqual((e.exception.code, len(s.rows())), (pause.EXIT_CODE, 3))
+        pause.clear()
+        with mock.patch("uavlab.pause.unreal_alive", lambda: False), self.assertRaises(pause.Paused):
+            s.run(fake_flight)
+        alive = iter([True, False, False])
+        with mock.patch("uavlab.pause.unreal_alive", lambda: next(alive)), self.assertRaises(pause.Paused):
+            s.run(lambda *a, **k: None)                           # Unreal закрили посеред польоту
+        self.assertEqual(len(s.rows()), 3)
+        s.run(fake_flight)
+        rows = s.rows()
+        self.assertEqual(len({(r["cell"], r["seed"]) for r in rows}), 6)
+        self.assertEqual((len(rows), {r["valid"] for r in rows}, {r["attempt"] for r in rows}), (6, {"True"}, {"1"}))
+        self.assertEqual(len({r["fingerprint"] for r in rows if r["cell"] == "good"}), 1)
+
     def make(self, **extra):
         self.algo.write_text(ALGO.replace("-1", "1"), encoding="utf-8")
         (self.tmp / "t.yaml").write_text(yaml.safe_dump({"acceptance": [{"metric": "err", "max": 1.0}]}))
@@ -136,6 +184,28 @@ class SeriesTest(Base):
             {"id": "bad", **cell, "set": {"autopilot_pid": {"roll": {"kp": 0.5}}}}], **extra}
         (self.tmp / "s.yaml").write_text(yaml.safe_dump(spec))
         return Series(self.tmp / "s.yaml")
+
+    def test_shuffled_order_is_repeatable(self):
+        order = lambda **k: [(s, c["id"]) for s, c in self.make(seeds=list(range(12)), **k).plan()]
+        plain, mixed = order(), order(shuffle_seed=7)
+        self.assertEqual(mixed, order(shuffle_seed=7))
+        self.assertNotEqual(mixed, plain)
+        self.assertEqual(sorted(mixed), sorted(plain))           # ті самі прогони, зерна — по черзі
+        self.assertEqual([s for s, _ in mixed], [s for s, _ in plain])
+
+    def test_start_jitter_is_repeatable_and_bounded(self):
+        from uavlab.series import with_seed
+        cfg = {"conditions": {"start": {"latitude": 50.0, "longitude": 36.0, "altitude": 400.0, "heading_deg": 5.0}}}
+        jitter = {"position_m": 40, "altitude_m": 10, "heading_deg": 10}
+        starts = [with_seed(cfg, s, jitter)["conditions"]["start"] for s in range(50)]
+        self.assertEqual(starts[3], with_seed(cfg, 3, jitter)["conditions"]["start"])
+        self.assertEqual(len({s["latitude"] for s in starts}), 50)
+        self.assertEqual(cfg["conditions"]["start"]["latitude"], 50.0)      # вихідний конфіг не змінено
+        for s in starts:
+            east = (s["longitude"] - 36.0) * 111320.0 * math.cos(math.radians(50.0))
+            self.assertLessEqual(math.hypot(east, (s["latitude"] - 50.0) * 111320.0), 40.1)
+            self.assertLessEqual(abs(s["altitude"] - 400.0), 10.0)
+            self.assertLessEqual(abs((s["heading_deg"] - 5.0 + 180.0) % 360.0 - 180.0), 10.0)
 
     def test_table_resume_and_invalid_runs(self):
         failing = {"left": 1}

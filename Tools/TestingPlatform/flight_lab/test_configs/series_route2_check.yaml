@@ -1,0 +1,190 @@
+# Попередні перевірки нового маршруту (рішення автора 25.12.2026). Не залікові. Вітер 10 м/с: з півночі й із заходу.
+name: route2_check
+out_dir: ../series
+seeds:
+- 1
+cells:
+- id: gps_control
+  controller: ../examples/gps_route.py
+  config: gps_route.yaml
+  set:
+    aircraft: &id001
+      tracker: Cessna_172_NewPolars
+    controller_params:
+      waypoints: &id002
+      - - 50.0418314
+        - 36.2836318
+        - 100.0
+      - - 50.0408164
+        - 36.2932266
+        - 90.0
+      - - 50.0456856
+        - 36.3004532
+        - 90.0
+      - - 50.0511598
+        - 36.2989052
+        - 90.0
+      - - 50.0527382
+        - 36.2895127
+        - 100.0
+      - - 50.0474756
+        - 36.2832082
+        - 70.0
+      waypoint_credit_m: 80
+    conditions:
+      solar_time: 12
+      time_speed: 0
+      clouds:
+        coverage: 0
+      rain_intensity: 0
+      fog_intensity: 0
+    acceptance: &id003
+    - metric: route.all_confirmed
+      min: 1
+    - metric: run.collisions
+      max: 0
+- id: nominal_1
+  controller: ../examples/visual_landmarks.py
+  config: visual_landmarks.yaml
+  set:
+    aircraft: *id001
+    controller_params:
+      waypoints: *id002
+      waypoint_credit_m: 80
+    conditions:
+      solar_time: 12
+      time_speed: 0
+      clouds:
+        coverage: 0
+      rain_intensity: 0
+      fog_intensity: 0
+    acceptance: *id003
+- id: wind_north
+  controller: ../examples/visual_landmarks.py
+  config: visual_landmarks.yaml
+  set:
+    aircraft: *id001
+    controller_params:
+      waypoints: *id002
+      waypoint_credit_m: 80
+    conditions:
+      solar_time: 12
+      time_speed: 0
+      clouds:
+        coverage: 0
+      rain_intensity: 0
+      fog_intensity: 0
+      wind:
+      - start_latitude: 50.06
+        start_longitude: 36.285
+        start_height: 280
+        end_latitude: 50.035
+        end_longitude: 36.285
+        end_height: 280
+        speed: 10
+        radius: 3000
+    acceptance: *id003
+- id: wind_west
+  controller: ../examples/visual_landmarks.py
+  config: visual_landmarks.yaml
+  set:
+    aircraft: *id001
+    controller_params:
+      waypoints: *id002
+      waypoint_credit_m: 80
+    conditions:
+      solar_time: 12
+      time_speed: 0
+      clouds:
+        coverage: 0
+      rain_intensity: 0
+      fog_intensity: 0
+      wind:
+      - start_latitude: 50.0467
+        start_longitude: 36.265
+        start_height: 280
+        end_latitude: 50.0467
+        end_longitude: 36.305
+        end_height: 280
+        speed: 10
+        radius: 3000
+    acceptance: *id003
+- id: turbulence
+  controller: ../examples/visual_landmarks.py
+  config: visual_landmarks.yaml
+  set:
+    aircraft: *id001
+    controller_params:
+      waypoints: *id002
+      waypoint_credit_m: 80
+    conditions:
+      solar_time: 12
+      time_speed: 0
+      clouds:
+        coverage: 0
+      rain_intensity: 0
+      fog_intensity: 0
+      turbulence:
+        level: light
+        seed: 1
+    acceptance: *id003
+- id: start_shift
+  controller: ../examples/visual_landmarks.py
+  config: visual_landmarks.yaml
+  set:
+    aircraft: *id001
+    controller_params:
+      waypoints: *id002
+      waypoint_credit_m: 80
+    conditions:
+      solar_time: 12
+      time_speed: 0
+      clouds:
+        coverage: 0
+      rain_intensity: 0
+      fog_intensity: 0
+      start:
+        latitude: 50.04433583
+        longitude: 36.27446365
+        altitude: 410
+        heading_deg: 80
+    acceptance: *id003
+- id: lookahead
+  controller: ../examples/visual_landmarks.py
+  config: visual_landmarks.yaml
+  set:
+    aircraft: *id001
+    controller_params:
+      waypoints: *id002
+      waypoint_credit_m: 80
+      guidance: lookahead
+    conditions:
+      solar_time: 12
+      time_speed: 0
+      clouds:
+        coverage: 0
+      rain_intensity: 0
+      fog_intensity: 0
+    acceptance: *id003
+- id: nominal_2
+  controller: ../examples/visual_landmarks.py
+  config: visual_landmarks.yaml
+  set:
+    aircraft: *id001
+    controller_params:
+      waypoints: *id002
+      waypoint_credit_m: 80
+    conditions:
+      solar_time: 12
+      time_speed: 0
+      clouds:
+        coverage: 0
+      rain_intensity: 0
+      fog_intensity: 0
+    acceptance: *id003
+metrics:
+  points_confirmed: route.confirmed
+  time_s: run.sim_duration_s
+  error_m: position_estimate.filtered.total_m.rms
+  fix_fraction: position_estimate.filtered.fix_fraction
+  longest_gap_s: position_estimate.filtered.longest_gap_s

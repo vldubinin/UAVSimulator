@@ -10,6 +10,9 @@ series.yaml:
     seeds: [1, 2, 3, 4, 5]           # повтори: зерно турбулентності й похибок сенсорів (якщо вони задані)
     max_attempts: 2                  # спроб на прогін, якщо він недійсний (Unreal не відповів, фізика відстала)
     pause_s: 3
+    shuffle_seed: 7                  # необов'язково: випадковий, але відтворюваний порядок умов у межах кожного зерна
+    start_jitter: {position_m: 40, altitude_m: 10, heading_deg: 10}  # необов'язково: зсув старту, свій для кожного
+                                     # зерна й однаковий для всіх умов; без нього повтори без збурень збігаються
     cells:                           # умови, що порівнюються
       - {id: a1_clear, controller: ../examples/visual_landmarks.py, config: ../test_configs/visual_landmarks.yaml}
       - {id: a1_light, controller: ..., config: ..., set: {conditions: {turbulence: {level: light}}}}
@@ -29,6 +32,7 @@ import hashlib
 import json
 import math
 import os
+import random
 import re
 import statistics
 import time
@@ -37,21 +41,29 @@ from typing import Callable, Optional
 
 import yaml
 
+from . import pause
 from .config import _deep_merge, load_config
 
-INVALID_STOPS = {"telemetry_lost", "user_interrupt", "unknown", "unreal:bench:lockstep_timeout"}
+INVALID_STOPS = {"telemetry_lost", "user_interrupt", "unknown", "start_mismatch", "tiles_unavailable", "unreal:bench:lockstep_timeout"}
 
 
 def _log(msg: str) -> None:
     print(f"[uavlab series] {msg}", flush=True)
 
 
-def with_seed(cfg: dict, seed: int) -> dict:
-    """Зерно прогону — у кожне джерело випадковості, що задане в умовах."""
+def with_seed(cfg: dict, seed: int, start_jitter: Optional[dict] = None) -> dict:
+    """Зерно прогону — у кожне джерело випадковості, що задане в умовах, і в зсув точки старту."""
     out = _deep_merge(cfg, {})
     for key in ("turbulence", "sensor_errors"):
         if isinstance((out.get("conditions") or {}).get(key), dict):
             out["conditions"][key]["seed"] = int(seed)
+    if start_jitter:
+        rng, start = random.Random(f"start:{seed}"), out["conditions"]["start"]
+        distance, bearing = start_jitter.get("position_m", 0.0) * math.sqrt(rng.random()), rng.uniform(0.0, 2.0 * math.pi)
+        start["latitude"] += distance * math.cos(bearing) / 111320.0
+        start["longitude"] += distance * math.sin(bearing) / (111320.0 * math.cos(math.radians(start["latitude"])))
+        start["altitude"] += rng.uniform(-1.0, 1.0) * start_jitter.get("altitude_m", 0.0)
+        start["heading_deg"] = (start["heading_deg"] + rng.uniform(-1.0, 1.0) * start_jitter.get("heading_deg", 0.0)) % 360.0
     return out
 
 
@@ -75,11 +87,15 @@ class Series:
                  out_root: Optional[Path] = None) -> None:
         self.path = Path(path).resolve()
         spec = substitute(yaml.safe_load(self.path.read_text(encoding="utf-8")) or {}, variables or {})
-        known = {"name", "out_dir", "seeds", "max_attempts", "pause_s", "cells", "metrics"}
+        known = {"name", "out_dir", "seeds", "max_attempts", "pause_s", "cells", "metrics", "shuffle_seed", "start_jitter"}
         if set(spec) - known:
             raise SystemExit(f"[uavlab series] невідомі ключі: {', '.join(sorted(set(spec) - known))}")
         self.seeds = [int(s) for s in spec.get("seeds") or [1]]
         self.max_attempts = int(spec.get("max_attempts", 2))
+        self.shuffle_seed = spec.get("shuffle_seed")
+        self.start_jitter = spec.get("start_jitter")
+        if set(self.start_jitter or {}) - {"position_m", "altitude_m", "heading_deg"}:
+            raise SystemExit("[uavlab series] start_jitter: лише position_m, altitude_m, heading_deg")
         self.pause_s = float(spec.get("pause_s", 3.0))
         self.metrics: dict[str, str] = dict(spec.get("metrics") or {})
         self.dir = ((out_root or self.path.parent / spec.get("out_dir", "series")) / spec.get("name", self.path.stem)).resolve()
@@ -95,6 +111,8 @@ class Series:
             cfg = load_config(config, c.get("set"))
             cfg["start"] = "auto"
             cfg["analysis"]["enabled"] = False
+            if self.start_jitter and not {"latitude", "longitude", "altitude", "heading_deg"} <= set((cfg.get("conditions") or {}).get("start") or {}):
+                raise SystemExit(f"[uavlab series] {c['id']}: start_jitter потребує повного conditions.start")
             self.cells.append({"id": str(c["id"]), "controller": controller, "cfg": cfg})
         ids = [c["id"] for c in self.cells]
         if not ids or len(set(ids)) != len(ids) or len(set(self.seeds)) != len(self.seeds):
@@ -118,11 +136,12 @@ class Series:
             w.writerows(rows)
         os.replace(tmp, self.runs_path)
 
-    @staticmethod
-    def _fingerprint(cell: dict) -> str:
+    def _fingerprint(self, cell: dict) -> str:
         """Відбиток умов: код алгоритму + конфіг. Зміна посеред серії змішала б різні експерименти."""
         cfg = {k: v for k, v in cell["cfg"].items() if not k.startswith("_") and k not in ("analysis", "viz", "record", "improve")}
         h = hashlib.sha256(json.dumps(cfg, sort_keys=True, ensure_ascii=False, default=str).encode())
+        if self.start_jitter:
+            h.update(json.dumps(self.start_jitter, sort_keys=True).encode())
         extra = [Path(cell["controller"].parent / e) for e in cell["cfg"]["record"].get("extra_sources") or []]
         for f in [cell["controller"], *sorted(p for p in extra if p.is_file())]:
             h.update(f.read_bytes())
@@ -139,14 +158,19 @@ class Series:
             if r["cell"] in prints and r["fingerprint"] != prints[r["cell"]]:
                 raise SystemExit(f"[uavlab series] '{r['cell']}': алгоритм або конфіг змінився після початку серії. "
                                  f"Задайте нову назву серії (name) — старі прогони лишаться в {self.dir}.")
-        plan = [(s, c) for s in self.seeds for c in self.cells]
+        plan = self.plan()
         for n, (seed, cell) in enumerate(plan, 1):
             mine = [r for r in self.rows() if r["cell"] == cell["id"] and int(r["seed"]) == seed]
             if any(r["valid"] == "True" for r in mine):
                 continue
             for attempt in range(len(mine) + 1, self.max_attempts + 1):
-                _log(f"[{n}/{len(plan)}] {cell['id']}, зерно {seed}, спроба {attempt}")
+                what = f"[{n}/{len(plan)}] {cell['id']}, зерно {seed}, спроба {attempt}"
+                pause.check(what)
+                pause.check_unreal(what)
+                _log(what)
                 row = self._run_one(runner, cell, seed, attempt, prints[cell["id"]])
+                if not row["valid"]:
+                    pause.check_unreal(what)  # Unreal закрито посеред польоту: спроба не рахується
                 self._append(row)
                 self.report()
                 time.sleep(self.pause_s)
@@ -154,6 +178,15 @@ class Series:
                     break
                 _log(f"  прогін недійсний: {row['invalid_reason']}")
         return self.report()
+
+    def plan(self) -> list[tuple[int, dict]]:
+        out = []
+        for seed in self.seeds:
+            cells = list(self.cells)
+            if self.shuffle_seed is not None:
+                random.Random(f"{self.shuffle_seed}:{seed}").shuffle(cells)
+            out += [(seed, c) for c in cells]
+        return out
 
     def missing(self) -> int:
         """Скільки запланованих прогонів досі не мають дійсного результату."""
@@ -166,7 +199,7 @@ class Series:
 
         work = self.dir / "runs" / f"{cell['id']}_s{seed}_a{attempt}"
         work.mkdir(parents=True, exist_ok=True)
-        cfg = with_seed(cell["cfg"], seed)
+        cfg = with_seed(cell["cfg"], seed, self.start_jitter)
         cfg["record"]["sessions_dir"] = str(work)
         cpath = work / "config.yaml"
         cpath.write_text(yaml.safe_dump({k: v for k, v in cfg.items() if not k.startswith("_")},

@@ -28,6 +28,7 @@ class AUAVSimulatorGameModeBase;
  *    derivative_filter_s, invert_output (bool), gain_schedule ("keep" | "disable").
  *    START також приймає (усе опційне, діє лише на цю сесію): "conditions", "tracker_class",
  *    "target_class", "override_recorded_target_class", "target_spawn_offset_m",
+ *    "record_slot" — лише AutoTrack: записати політ апарата як траєкторію цілі в НОВИЙ слот,
  *    "lockstep":{"latency_s":0.1,"timeout_s":60} — покроковий режим (потребує fixed_step_s).
  *      {"command":"LIST_AIRCRAFT"}                → {"ok":true,"aircraft":["Cessna_172",...]}
  *      {"command":"START_DATASET","output_dir":"C:/..","params":{...}} / {"command":"DATASET_STATUS"} /

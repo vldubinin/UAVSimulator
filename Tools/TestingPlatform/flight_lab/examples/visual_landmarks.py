@@ -5,7 +5,7 @@ PnP -> згладжування -> visual_autopilote/autopilote.py. Тут ад�
 
 Де орієнтир має бути в кадрі, алгоритм рахує сам: проєктує карту (landmark_map) з власної оцінки пози
 (landmark_pnp.PoseTracker). Топіки cesium_objects / custom_objects, пікселі яких симулятор рахує зі
-справжнього положення камери, не використовуються. На старті поза відома: controller_params.start_pose.
+справжнього положення камери, не використовуються. На старті поза відома: conditions.start тесту.
 Висоти маршруту й оцінки — над землею (рівень орієнтирів = ground_altitude_m над еліпсоїдом).
 
 Відмінність від uav_fly_test.py: детектор працює синхронно, а оцінка положення рахується один раз
@@ -27,10 +27,13 @@ TOOLS_DIR = Path(uavlab.__file__).resolve().parents[2]
 VISUAL_DIR = TOOLS_DIR / "custom_objects_dataset" / "visual_autopilote"
 sys.path.append(str(VISUAL_DIR))  # append: копії модулів поруч (uavlab improve) мають пріоритет
 import autopilote  # noqa: E402
+import autopilote_lookahead  # noqa: E402
 import landmark_pnp as vision  # noqa: E402
 from common import latlon_to_local_m  # noqa: E402
 
+MAX_DEAD_RECKONING_S = 60.0  # далі числення шляху вже не допомагає повернутися до орієнтирів
 DEFAULT_MAP = TOOLS_DIR / "attitude_control" / "marker" / "map_objects.json"
+DEFAULT_HEIGHTS = VISUAL_DIR / "landmark_heights.json"
 
 
 class VisualLandmarks(Controller):
@@ -43,26 +46,47 @@ class VisualLandmarks(Controller):
         flags = ctx.manifest.get("sensor_flags")
         if flags is not None and not flags.get("camera"):
             raise ValueError("у меню Unreal вимкнено камеру — політ був би без зору")
-        start = ctx.params.get("start_pose") or {}
-        missing = [k for k in ("latitude", "longitude", "altitude", "heading_deg") if k not in start]
-        if missing:
-            raise ValueError(f"controller_params.start_pose: немає {', '.join(missing)}")
-        self.start_pose = {k: float(v) for k, v in start.items()}
+        if ctx.start_pose is None:
+            raise ValueError("потрібна відома точка старту: задайте conditions.start у конфігу тесту")
+        self.start_pose = ctx.start_pose
+        self.speed_mps = self._cruise_speed(ctx)
         self.ground_m = float(ctx.params.get("ground_altitude_m", 0.0))
-        self.radius_m = float(ctx.params.get("waypoint_radius_m", 100.0))
+        # Зараховувати точку ближче, ніж вимагає перевірка, — запас на похибку власної оцінки положення.
+        self.credit_m = float(ctx.params.get("waypoint_credit_m", ctx.params.get("waypoint_radius_m", 100.0)))
         self.hfov_deg = float(ctx.params.get("camera_hfov_deg", 90.0))
+        # Детектор гірше бачить нахилені будівлі, тому кадр вирівнюється на ВЛАСНУ оцінку крену.
+        self.roll_compensation = bool(ctx.params.get("roll_compensation", True))
         self.cruise_thrust = float(ctx.params.get("cruise_thrust", 0.70))
         self._override(autopilote, ctx, "autopilote_overrides")
         self._override(vision, ctx, "vision_overrides")
         self.detect = self._load_detector(ctx)
 
-        self.autopilot = autopilote.Autopilote()
-        self.smoother = vision.PoseSmoother()
-        self.landmarks = vision.LandmarkMap.load(ctx.params.get("landmark_map") or DEFAULT_MAP)
+        guidance = ctx.params.get("guidance", "heading")
+        laws = {"heading": autopilote.Autopilote, "lookahead": autopilote_lookahead.LookaheadAutopilote}
+        if guidance not in laws:
+            raise ValueError(f"guidance: {guidance}; можливі: {', '.join(laws)}")
+        self.autopilot = laws[guidance]()
+        self.smoother = vision.PoseSmoother(speed_mps=self.speed_mps)
+        own_map = ctx.params.get("landmark_map")  # для іншої карти висоти задаються окремо
+        heights = ctx.params.get("landmark_heights") or (None if own_map else DEFAULT_HEIGHTS)
+        self.landmarks = vision.LandmarkMap.load(own_map or DEFAULT_MAP, heights, self.ground_m)
+        self.autopilot.visible_landmarks = self.landmarks.visible_from  # розвороти — там, де є орієнтири
         self.tracker = None        # створюється на першому кроці: потрібен час симуляції
         self.index = 0
         self.frame_shape = None
         self.last_frame = None
+        self.smoother_heading = self.start_pose["heading_deg"]  # курс при останньому оновленні згладжувача
+
+    @staticmethod
+    def _cruise_speed(ctx):
+        """controller_params.cruise_speed_mps, інакше швидкість на старті апарата з маніфесту."""
+        speed = ctx.params.get("cruise_speed_mps")
+        for aircraft in ctx.manifest.get("aircraft") or []:
+            if speed is None and "AutoTracker" in (aircraft.get("tags") or []):
+                speed = (aircraft.get("flight_dynamics") or {}).get("initial_speed_mps")
+        if speed is None or float(speed) <= 0:
+            raise ValueError("невідома крейсерська швидкість: задайте controller_params.cruise_speed_mps")
+        return float(speed)
 
     @staticmethod
     def _override(module, ctx, key):
@@ -93,19 +117,31 @@ class VisualLandmarks(Controller):
         if self.frame_shape != frame.shape:
             self.frame_shape = frame.shape
             vision.configure_camera(frame.shape[1], frame.shape[0], self.hfov_deg)
-        detections = self.detect(frame)
-        raw = self.tracker.update(detections, obs.t)
-        return raw, self.smoother.update(raw, obs.t) if raw is not None else None, len(detections)
+        roll = self.tracker.roll_deg if self.roll_compensation else 0.0
+        detections = self.detect(vision.level_image(frame, roll) if roll else frame)
+        lost_s = obs.t - self.tracker.fix_time
+        raw = self.tracker.update(detections, obs.t, roll)
+        position = None
+        if raw is not None:
+            heading = self.tracker.heading_deg
+            turn = (heading - self.smoother_heading + 180.0) % 360.0 - 180.0
+            if lost_s > vision.TRACK_WIDE_AFTER_S:
+                position = self.smoother.resume(raw, self.tracker.velocity(), obs.t)
+            else:
+                position = self.smoother.update(raw, obs.t, turn)
+            self.smoother_heading = heading
+        return raw, position, len(detections)
 
     def step(self, obs):
         if self.tracker is None:
             s = self.start_pose
             position = (s["latitude"], s["longitude"], s["altitude"] - self.ground_m)
-            self.tracker = vision.PoseTracker(self.landmarks, position, s["heading_deg"], obs.t)
+            self.tracker = vision.PoseTracker(self.landmarks, position, s["heading_deg"], obs.t, self.speed_mps)
             self.smoother.start(position, s["heading_deg"], obs.t)
 
         frame_bytes = obs.get("camera")
         position = None
+        self.tracker.predict(obs.t)
         if frame_bytes is not None and frame_bytes != self.last_frame:
             self.last_frame = frame_bytes
             raw, position, detections = self._locate(obs)
@@ -126,7 +162,17 @@ class VisualLandmarks(Controller):
             self.ctx.log("status", "mission complete")
             return Command(thrust=self.cruise_thrust)
 
-        cmd = self.autopilot.compute_command(position, self.waypoints[self.index])
+        # Без фіксу керування триває за численням шляху від останнього фіксу, але не довше MAX_DEAD_RECKONING_S.
+        lost_s = obs.t - self.tracker.fix_time
+        self.ctx.log("time_without_fix_s", lost_s)
+        if position is None and lost_s <= MAX_DEAD_RECKONING_S:
+            position = self.tracker.location()
+        cmd = self.autopilot.compute_command(position, self.waypoints[self.index], self.tracker.heading_deg,
+                                             self.tracker.speed_mps, self.speed_mps, tuple(self.tracker.wind))
+        self.ctx.log("est_speed_mps", self.tracker.speed_mps)
+        self.ctx.log("est_wind_east_mps", float(self.tracker.wind[0]))
+        self.ctx.log("est_wind_north_mps", float(self.tracker.wind[1]))
+        self.tracker.command = (cmd.roll_deg, cmd.pitch_deg)
         self.ctx.log("status", cmd.status)
         self.ctx.log("dist_to_wp_m", cmd.dist_m)
         self.ctx.log("est_heading_deg", cmd.heading_deg)
@@ -138,7 +184,7 @@ class VisualLandmarks(Controller):
         if lat is None:
             return
         east, north = latlon_to_local_m(lat, lon, position[0], position[1])
-        if math.sqrt(east ** 2 + north ** 2 + (alt - position[2]) ** 2) <= self.radius_m:
+        if math.sqrt(east ** 2 + north ** 2 + (alt - position[2]) ** 2) <= self.credit_m:
             self.ctx.event("waypoint_reached", index=self.index, t=t)
             self.index += 1
 

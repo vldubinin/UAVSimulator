@@ -22,8 +22,11 @@ from typing import Optional
 
 import yaml
 
+from . import pause
+
 RUN_FILE = "train_run.json"
 SPEC_FILE = "train_spec.json"
+STOPPER_FILE = "early_stopping.json"  # лічильник patience: ultralytics сам його після продовження не відновлює
 KEYS = {"out_dir", "data", "model", "args"}
 DEFAULT_ARGS = {"epochs": 100, "imgsz": 640, "batch": 8, "patience": 20, "workers": 2, "seed": 0}
 
@@ -77,12 +80,36 @@ def train(spec: dict) -> dict:
     if done:
         _log(f"вже навчено: {done['weights']}")
         return done
+    pause.check(f"навчання {out.name}")
     spec_path.write_text(json.dumps(spec, ensure_ascii=False, indent=2), encoding="utf-8")
     code = subprocess.run([sys.executable, "-m", "uavlab.train", str(spec_path)]).returncode
     done = finished(out)
+    if code == pause.EXIT_CODE:
+        raise pause.Paused(f"навчання {out.name} зупинено після завершеної епохи")
     if code or not done:
         raise SystemExit(f"[uavlab train] навчання не завершено (код {code})")
     return done
+
+
+def _add_callbacks(model, out: Path) -> None:
+    """Пауза після збереження last.pt і безперервний лічильник ранньої зупинки."""
+    state = out / STOPPER_FILE
+
+    def restore(trainer):
+        if trainer.start_epoch > 0 and state.is_file():
+            saved = json.loads(state.read_text(encoding="utf-8"))
+            trainer.stopper.best_epoch, trainer.stopper.best_fitness = saved["best_epoch"], saved["best_fitness"]
+
+    def saved(trainer):
+        state.write_text(json.dumps({"epoch": trainer.epoch + 1, "best_epoch": int(trainer.stopper.best_epoch),
+                                     "best_fitness": float(trainer.stopper.best_fitness)}), encoding="utf-8")
+        # Не trainer.stop: він запускає фінальну обробку ваг, після якої навчання вже не продовжити.
+        if pause.requested() and not trainer.stop and trainer.epoch + 1 < trainer.epochs:
+            _log(f"пауза після епохи {trainer.epoch + 1}")
+            raise pause.Paused("пауза навчання")
+
+    model.add_callback("on_train_start", restore)
+    model.add_callback("on_model_save", saved)
 
 
 def _worker(spec: dict) -> None:
@@ -94,9 +121,11 @@ def _worker(spec: dict) -> None:
     if last.is_file():
         _log("продовжую перерване навчання")
         model = YOLO(str(last))
+        _add_callbacks(model, out)
         model.train(resume=True)
     else:
         model = YOLO(spec["model"])
+        _add_callbacks(model, out)
         model.train(data=spec["data"], project=str(out.parent), name=out.name, exist_ok=True, **spec["args"])
     best = out / "weights" / "best.pt"
     if not best.is_file():

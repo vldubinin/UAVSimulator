@@ -1,0 +1,24 @@
+# Запис траєкторії цілі для А2 (слот зберігається в Saved/SaveGames; наявний слот не перезаписується).
+name: "Траєкторія цілі для А2"
+objective: "Пролетіти розклад рівних ділянок і віражів; політ записується як траєкторія цілі."
+start: auto
+mode: AutoTrack
+use_truth: false
+aircraft: {tracker: Cessna_172_NewPolars, record_slot: TargetA2_v1}
+simulation: {fixed_step_s: 0.02}
+conditions:
+  start: {latitude: 50.04397583, longitude: 36.27446365, altitude: 400, heading_deg: 90}
+controller_params:
+  thrust: 0.6
+  segments:            # тривалість с, крен °, висота відносно старту м
+    - [15, 0, 0]
+    - [25, 15, 0]
+    - [10, 0, 0]
+    - [30, -20, 0]
+    - [15, 0, 30]
+    - [25, 25, 30]
+    - [15, 0, 0]
+    - [10, -25, 0]
+    - [15, 0, 0]
+stop: {time_limit_s: 200, on_crash: true}
+analysis: {enabled: false}

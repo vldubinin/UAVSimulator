@@ -339,10 +339,11 @@ bool AUAVSimulatorGameModeBase::StartSimulationImpl()
 		}
 	}
 
-	if (Pilot && CurrentSimulatorMode == ESimulatorMode::RecordTarget)
+	const bool bBenchRecord = Tracker && CurrentSimulatorMode == ESimulatorMode::AutoTrack && !RecordSlotName.IsEmpty();
+	if (bBenchRecord || (Pilot && CurrentSimulatorMode == ESimulatorMode::RecordTarget))
 	{
-		UFlightRecorderComponent* Recorder = NewObject<UFlightRecorderComponent>(Pilot);
-		Recorder->SaveSlotName = ScenarioSlotName;
+		UFlightRecorderComponent* Recorder = NewObject<UFlightRecorderComponent>(bBenchRecord ? Tracker : Pilot);
+		Recorder->SaveSlotName = bBenchRecord ? RecordSlotName : ScenarioSlotName;
 		Recorder->RegisterComponent();
 		Recorder->StartRecording();
 	}

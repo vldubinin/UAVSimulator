@@ -9,7 +9,7 @@ from unittest import mock
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from uavlab import dataset, train  # noqa: E402
+from uavlab import dataset, pause, train  # noqa: E402
 from uavlab.pipeline import Pipeline  # noqa: E402
 from uavlab.series import Series, substitute  # noqa: E402
 
@@ -20,12 +20,18 @@ class FakeSession:
 
     def request(self, command, **f):
         self.calls.append(command)
+        if command == "SET_CONDITIONS":
+            self.conditions = f["conditions"]
         if command == "START_DATASET":
             if self.fail_start:
                 return {"ok": False, "error": "bad"}
             self.out = Path(f["output_dir"])
             self.out.mkdir(parents=True)
-            (self.out / "data.yaml").write_text("nc: 1")
+            (self.out / "data.yaml").write_text("nc: 1\nnames: {0: building}")
+            for split in ("train", "val"):
+                (self.out / "images" / split).mkdir(parents=True)
+                (self.out / "images" / split / "f.jpg").write_text("x")
+            self.starts = getattr(self, "starts", []) + [(f["params"], self.conditions)]
         state = self.states.pop(0) if command == "DATASET_STATUS" else "running"
         return {"ok": True, "state": state, "shot": 1, "shots_total": 5, "saved": self.saved}
 
@@ -41,6 +47,7 @@ class PipelineTest(unittest.TestCase):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         self.tmp = Path(d.name).resolve()
+        self.patch(pause, "PAUSE_FILE", self.tmp / "pause")  # справжня позначка паузи не впливає на тести
 
     def patch(self, obj, name, value):
         p = mock.patch.object(obj, name, value)
@@ -55,6 +62,28 @@ class PipelineTest(unittest.TestCase):
         assert s.calls[-1] == "RESET_CONDITIONS" and "CANCEL_DATASET" not in s.calls
         with self.assertRaisesRegex(SystemExit, "не порожня"):
             dataset.generate(spec(tmp_path), s, poll_s=0)
+
+    def test_dataset_parts_pause_resume_and_merge(self):
+        s = spec(self.tmp, parts=4, condition_sets=[{"fog": 0}, {"fog": 1}])
+        first = FakeSession(["done", "running", "cancelled"])
+        with self.assertRaises(SystemExit):                       # друга частина обірвалась
+            dataset.generate(s, first, poll_s=0)
+        pause.set_pause()
+        with self.assertRaises(pause.Paused):
+            dataset.generate(s, FakeSession([]), poll_s=0)
+        pause.clear()
+        second = FakeSession(["done"] * 3)
+        r = dataset.generate(s, second, poll_s=0)
+        done = [(p["part_index"], c["fog"]) for p, c in first.starts[:1] + second.starts]
+        assert done == [(0, 0), (1, 1), (2, 0), (3, 1)] and r["saved"] == 20
+        assert second.conditions == {"rain_intensity": 0, "fog": 1}
+        data = yaml.safe_load((self.tmp / "d" / "data.yaml").read_text(encoding="utf-8"))
+        assert len(data["train"]) == len(data["val"]) == 4 and data["names"] == {0: "building"}
+        assert len(list((self.tmp / "d" / "parts").glob("01_incomplete_*"))) == 1
+        with self.assertRaisesRegex(SystemExit, "іншими параметрами"):
+            dataset.generate({**s, "conditions": {}}, second, poll_s=0)
+        with self.assertRaisesRegex(SystemExit, "ділитися"):
+            spec(self.tmp, parts=3, condition_sets=[{}, {}])
 
     def test_dataset_failure_cancels(self):
         tmp_path = self.tmp

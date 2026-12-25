@@ -137,6 +137,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Dataset|Sweep")
 	int32 RandomSeed = 1337;
 
+	/** Поділ проходу на частини: ракурси випадково (за RandomSeed) розподіляються між PartCount частинами, ця
+	 *  генерація знімає лише частину PartIndex. Ракурси всіх частин разом ті самі, що й без поділу. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Dataset|Sweep", meta = (ClampMin = 1))
+	int32 PartCount = 1;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Dataset|Sweep", meta = (ClampMin = 0))
+	int32 PartIndex = 0;
+
 	/** Витягнути кожен чотирикутник основи на цю висоту вздовж локальної вертикалі
 	 *  перед проєкцією, щоб box охоплював висоту будівлі, а не лише її контур на
 	 *  землі. 0 = лише основа (як у UCustomSurroundingsScannerComponent). */
@@ -316,6 +324,7 @@ private:
 		float RadiusMeters;
 		float AzimuthDeg;
 		float ElevationDeg;
+		int32 Index; // номер у повному проході, без поділу на частини
 	};
 
 	/** Один прийнятий box маркера в кадрі — верхній лівий кут + розмір у

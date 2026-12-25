@@ -1,0 +1,33 @@
+# Старий маршрут (до 25.12.2026): точки 2–5 ближчі за радіус розвороту, тому потрібні петлі. Лише для повтору старих серій.
+# А3: маршрут і закон наведення — як в А1, положення — із сенсора GPS (контроль без зору).
+name: "Маршрут за GPS (контроль без зору)"
+objective: "Пройти всі 6 точок маршруту А1 за показами GPS."
+start: auto
+mode: AutoTrack
+use_truth: false
+simulation:
+  fixed_step_s: 0.02
+  lockstep: {enabled: true, latency_s: 0.1}
+wait_for_tiles: {enabled: true}
+conditions:
+  start: {latitude: 50.04397583, longitude: 36.27446365, altitude: 400, heading_deg: 90}
+  sensors: {drone_geo_position: true}
+controller_params:
+  guidance: heading
+  cruise_speed_mps: 60
+  ground_altitude_m: 190
+  waypoint_radius_m: 100
+  waypoints:               # ті самі, що у visual_landmarks.yaml
+    - [50.0463231, 36.2817064, 100.0]
+    - [50.04395295027201, 36.288967727181, 90.0]
+    - [50.0455224, 36.2907573, 90.0]
+    - [50.0467817, 36.2897081, 90.0]
+    - [50.0492247, 36.2901183, 100.0]
+    - [50.05061075454689, 36.29631391551742, 70.0]
+stop: {time_limit_s: 300, on_crash: true, progress_key: waypoints_reached, no_progress_s: 90}
+record:
+  extra_sources:
+    - ../../custom_objects_dataset/visual_autopilote/autopilote.py
+    - ../../custom_objects_dataset/visual_autopilote/autopilote_lookahead.py
+    - ../../custom_objects_dataset/visual_autopilote/common.py
+analysis: {enabled: false}

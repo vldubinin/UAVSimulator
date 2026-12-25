@@ -13,7 +13,7 @@ class ACesiumCameraManager;
 
 /**
  * Умови прогону, які стенд льотних випробувань задає програмно: час доби, хмари, дощ, туман,
- * вуличні вогні, вітрові зони, турбулентність, зони РЕБ, похибки сенсорів, точка старту. Діє поверх налаштувань меню: перед
+ * вуличні вогні, вітрові зони, турбулентність, зони РЕБ, похибки сенсорів, увімкнені сенсори, точка старту. Діє поверх налаштувань меню: перед
  * першою зміною запам'ятовує поточний стан світу, RestoreConditions() повертає його. Слоти
  * збереження меню й env_actors.json не змінюються.
  *
@@ -76,6 +76,8 @@ private:
 		TOptional<TArray<FWindVectorConfiguration>> Wind;
 		TOptional<FDrydenTurbulence>                Turbulence;
 		TOptional<FSensorErrorSettings>             SensorErrors;
+		/** Увімкнені сенсори за назвою топіка; решта лишається, як у меню. */
+		TMap<FString, bool>                         Sensors;
 	};
 
 	FEnvironmentState ReadState() const;

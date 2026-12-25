@@ -1,0 +1,33 @@
+# Е7: другий закон наведення (на випереджальну точку). Перший закон у тих самих умовах — комірки a1_nominal і a1_wind серії Е6. НЕ запускалась.
+name: e7_lookahead
+out_dir: ../series
+seeds: [1, 2, 3, 4, 5]
+shuffle_seed: 7
+start_jitter: {position_m: 40, altitude_m: 10, heading_deg: 10}   # інакше повтори без збурень збігаються
+cells:
+  - id: lookahead_nominal
+    controller: ../examples/visual_landmarks.py
+    config: visual_landmarks.yaml
+    set:
+      aircraft: {tracker: Cessna_172_NewPolars}
+      controller_params: {guidance: lookahead, weights: "${train.d2}"}
+      conditions: {solar_time: 13, time_speed: 0, clouds: {coverage: 0}, rain_intensity: 0, fog_intensity: 0}
+      acceptance:
+        - {metric: route.all_confirmed, min: 1}
+        - {metric: run.collisions, max: 0}
+  - id: lookahead_wind
+    controller: ../examples/visual_landmarks.py
+    config: visual_landmarks.yaml
+    set:
+      aircraft: {tracker: Cessna_172_NewPolars}
+      controller_params: {guidance: lookahead, weights: "${train.d2}"}
+      conditions: {solar_time: 13, time_speed: 0, clouds: {coverage: 0}, rain_intensity: 0, fog_intensity: 0, wind: [{start_latitude: 50.0600, start_longitude: 36.2850, start_height: 280, end_latitude: 50.0350, end_longitude: 36.2850, end_height: 280, speed: 10, radius: 3000}]}
+      acceptance:
+        - {metric: route.all_confirmed, min: 1}
+        - {metric: run.collisions, max: 0}
+metrics:
+  points_confirmed: route.confirmed
+  time_s: run.sim_duration_s
+  error_m: position_estimate.filtered.total_m.rms
+  fix_fraction: position_estimate.filtered.fix_fraction
+  longest_gap_s: position_estimate.filtered.longest_gap_s

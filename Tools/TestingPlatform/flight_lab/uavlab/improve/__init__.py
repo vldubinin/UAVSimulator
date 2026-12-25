@@ -33,6 +33,7 @@ from typing import Optional
 
 import yaml
 
+from .. import pause
 from ..config import load_config
 from . import tuner
 from .acceptance import evaluate, generate_criteria, is_better
@@ -289,6 +290,8 @@ class ImproveRun:
 
     # ── кроки ────────────────────────────────────────────────────────────
     def _test(self, v: Version) -> None:
+        pause.check(f"тест v{v.index}")
+        pause.check_unreal(f"тест v{v.index}")
         _log(f"Тест версії v{v.index}...")
         session = _run_version(v.entry_path, v.config_path, Path(v.config["record"]["sessions_dir"]),
                                self.extra_path, v.dir / "run.log", show_map=bool(self.icfg.get("map")))
@@ -458,6 +461,7 @@ class ImproveRun:
 
     def _iteration(self) -> bool:
         """Одна ітерація. False — цикл треба зупинити (stop_reason виставлено)."""
+        pause.check("наступна ітерація")
         best = self.best
         if best.evaluation["all_passed"]:
             self.stop_reason = "all_criteria_passed"
@@ -541,6 +545,8 @@ class ImproveRun:
         for vc in self.icfg.get("validation_configs") or []:
             if str(vc) in done:
                 continue  # уже провалідовано до переривання
+            pause.check(f"валідація на {vc}")
+            pause.check_unreal(f"валідація на {vc}")
             vcfg = load_config(vc)
             # Лише зміни відносно базової версії: маршрут та інші умови нового сценарію мають лишитись його власними.
             v0 = self.version(0)
@@ -604,6 +610,10 @@ class ImproveRun:
                 self._validate()
                 self.phase = "report"
                 self.save()
+        except pause.Paused:
+            self.save()
+            _log(f"Призупинено, стан збережено. Продовжити: uavlab improve --resume \"{self.run_dir}\"")
+            raise
         except (KeyboardInterrupt, ImproveInterrupted) as exc:
             self.save()
             why = "Ctrl+C" if isinstance(exc, KeyboardInterrupt) else str(exc)

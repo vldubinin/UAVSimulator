@@ -1,0 +1,22 @@
+# Незалежний перевірний набір: інші радіуси, кути й зерно, ніж у Д1–Д3; навчання його не бачить. ПРОПОЗИЦІЯ.
+# Кадрів: 724 × 2 × 1 × 2 = 2896 ≈ 1 год. Решта параметрів — як у dataset_d2.yaml.
+out_dir: ../datasets/validation
+parts: 2
+conditions: {solar_time: 13, time_speed: 0, clouds: {coverage: 0}, rain_intensity: 0, fog_intensity: 0}
+params:
+  objects_source_file_path: ../../attitude_control/marker/map_objects.json
+  render_width: 640
+  render_height: 480
+  camera_fov: 90
+  orbit_radii_meters: [340, 590]
+  elevation_min_deg: 13
+  elevation_max_deg: 13
+  elevation_step: 10
+  azimuth_step: 180
+  aim_jitter_deg: 15
+  randomize_camera_roll: true
+  max_camera_roll_deg: 50
+  min_bbox_pixels: 10
+  max_label_distance_meters: 1000   # далі будівель у кадрі не розрізнити (проба 25.12), а в польотах А1 їх видно до ≈920 м
+  require_target_visible: false     # інакше відкидаються 2/3 кадрів: ціль затулено або вона поза кадром
+  random_seed: 90210

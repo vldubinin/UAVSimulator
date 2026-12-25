@@ -262,11 +262,27 @@ bool UTestSessionSubsystem::ApplySessionOverrides(AUAVSimulatorGameModeBase& GM,
 	double OffsetM = 0.0;
 	const bool bHasOffset = Req.TryGetNumberField(TEXT("target_spawn_offset_m"), OffsetM);
 
+	FString RecordSlot;
+	if (Req.TryGetStringField(TEXT("record_slot"), RecordSlot) && !RecordSlot.IsEmpty())
+	{
+		if (GM.CurrentSimulatorMode != ESimulatorMode::AutoTrack)
+		{
+			OutError = TEXT("record_slot: only in AutoTrack mode");
+			return false;
+		}
+		if (FPaths::MakeValidFileName(RecordSlot) != RecordSlot || UGameplayStatics::DoesSaveGameExist(RecordSlot, 0))
+		{
+			OutError = FString::Printf(TEXT("record_slot '%s' is invalid or already exists"), *RecordSlot);
+			return false;
+		}
+	}
+
 	if (!SessionOverridesBackup.IsSet())
 	{
 		SessionOverridesBackup = FSessionOverridesBackup{
 			GM.TrackerAirplaneClass.Get(), GM.TargetAirplaneClass.Get(), GM.bOverrideRecordedTargetClass, GM.TargetSpawnOffsetDistance };
 	}
+	GM.RecordSlotName = RecordSlot;
 	if (Tracker)      GM.TrackerAirplaneClass = Tracker;
 	if (Target)       GM.TargetAirplaneClass = Target;
 	GM.bTargetClassRequestedByBench = Target != nullptr;
@@ -288,6 +304,7 @@ void UTestSessionSubsystem::RestoreSessionOverrides()
 			GM->bOverrideRecordedTargetClass = B.bOverrideRecorded;
 			GM->TargetSpawnOffsetDistance    = B.TargetOffset;
 			GM->bTargetClassRequestedByBench = false;
+			GM->RecordSlotName.Reset();
 		}
 		SessionOverridesBackup.Reset();
 	}
@@ -529,6 +546,7 @@ FString UTestSessionSubsystem::HandleRequest(const FString& RequestJson)
 		R->SetStringField(TEXT("mode"), EnumName(GM->CurrentSimulatorMode));
 		R->SetBoolField(TEXT("autopilot_active"), bAutopilot);
 		R->SetBoolField(TEXT("lockstep_active"), bLockstep);
+		if (!GM->RecordSlotName.IsEmpty()) R->SetStringField(TEXT("record_slot"), GM->RecordSlotName);
 		R->SetBoolField(TEXT("fixed_step_active"), bFixedStepActive);
 		R->SetNumberField(TEXT("fixed_step_s"), bFixedStepActive ? FApp::GetFixedDeltaTime() : 0.0);
 		R->SetNumberField(TEXT("physics_cap_per_frame_s"), GetPhysicsCapPerFrame());
